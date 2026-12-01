@@ -1,0 +1,130 @@
+name: Verify and sign a reviewed SDK candidate
+on:
+  workflow_call:
+    secrets:
+      SDK_CIRCLECI_READ_TOKEN: {required: false}
+      SDK_RELEASE_APP_PRIVATE_KEY: {required: false}
+      SDK_SIGNING_PRIVATE_KEY: {required: false}
+    inputs:
+      language:
+        type: string
+        required: true
+      pr:
+        type: string
+        required: true
+      controls_commit:
+        description: Reviewed commit in plaid/plaid-openapi
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: sdk-ci-verification
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+      attestations: read
+    outputs:
+      commit: ${{ steps.verify.outputs.commit }}
+      head: ${{ steps.verify.outputs.head }}
+      tree: ${{ steps.verify.outputs.tree }}
+      version: ${{ steps.verify.outputs.version }}
+      manifest: ${{ steps.verify.outputs.manifest }}
+      source_run: ${{ steps.verify.outputs.source_run }}
+    steps:
+      - name: Check control revision and destination
+        env:
+          CONTROL: ${{ inputs.controls_commit }}
+          LANGUAGE: ${{ inputs.language }}
+        run: |
+          [[ "$CONTROL" =~ ^[0-9a-f]{40}$ && "$GITHUB_REF" == refs/heads/master ]]
+          [[ "$LANGUAGE" == ruby || "$LANGUAGE" == node ]]
+          [[ "$GITHUB_REPOSITORY" == "plaid/plaid-$LANGUAGE" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: plaid/plaid-openapi
+          ref: ${{ inputs.controls_commit }}
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: master
+          path: sdk
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify approved head, attested patch, merged tree and CI
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANGUAGE: ${{ inputs.language }}
+          PR: ${{ inputs.pr }}
+          SDK_CANDIDATE_APP_SLUG: ${{ vars.SDK_CANDIDATE_APP_SLUG }}
+        run: python3 control/pipeline/candidates/tag/release.py verify --sdk sdk --language "$LANGUAGE" --pr "$PR"
+
+      - name: Confirm the exact approved commit with CircleCI
+        env:
+          SDK_CIRCLECI_READ_TOKEN: ${{ secrets.SDK_CIRCLECI_READ_TOKEN }}
+          LANGUAGE: ${{ inputs.language }}
+          SOURCE_RUN: ${{ steps.verify.outputs.source_run }}
+          HEAD: ${{ steps.verify.outputs.head }}
+        run: python3 control/pipeline/candidates/tag/circleci.py "$GITHUB_REPOSITORY" "sdk-candidate/$LANGUAGE/$SOURCE_RUN" "$HEAD"
+
+  sign:
+    needs: verify
+    if: inputs.publish && vars.SDK_SIGNED_TAGS_ENABLED == 'true' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: sdk-signed-tag
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: plaid/plaid-openapi
+          ref: ${{ inputs.controls_commit }}
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          path: sdk
+          persist-credentials: false
+      - name: Mint the publisher App's token for this repository
+        id: publisher
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        with:
+          client-id: ${{ vars.SDK_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SDK_RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+      - name: Sign the verified commit and push only the new tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_SIGNED_TAGS_ENABLED: ${{ vars.SDK_SIGNED_TAGS_ENABLED }}
+          SDK_CANDIDATE_APP_SLUG: ${{ vars.SDK_CANDIDATE_APP_SLUG }}
+          SDK_SIGNING_PUBLIC_KEY: ${{ vars.SDK_SIGNING_PUBLIC_KEY }}
+          SDK_SIGNING_PRIVATE_KEY: ${{ secrets.SDK_SIGNING_PRIVATE_KEY }}
+          SDK_RELEASE_TOKEN: ${{ steps.publisher.outputs.token }}
+          SDK_RELEASE_APP_SLUG: ${{ vars.SDK_RELEASE_APP_SLUG }}
+          ACTUAL_RELEASE_APP_SLUG: ${{ steps.publisher.outputs.app-slug }}
+          LANGUAGE: ${{ inputs.language }}
+          PR: ${{ inputs.pr }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
+          HEAD: ${{ needs.verify.outputs.head }}
+          TREE: ${{ needs.verify.outputs.tree }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          MANIFEST: ${{ needs.verify.outputs.manifest }}
+          SOURCE_RUN: ${{ needs.verify.outputs.source_run }}
+        run: >-
+          python3 control/pipeline/candidates/tag/release.py sign --sdk sdk --language "$LANGUAGE"
+          --pr "$PR" --commit "$COMMIT" --head "$HEAD" --tree "$TREE" --version "$VERSION" --manifest "$MANIFEST"
+          --source-run "$SOURCE_RUN"

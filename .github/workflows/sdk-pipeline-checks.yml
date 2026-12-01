@@ -43,3 +43,5 @@ jobs:
           go test pipeline/generation/harden_internal_tests.go pipeline/generation/harden_internal_tests_test.go
       - name: Validate SDK candidate artifacts and patch boundaries
         run: python3 -B -m unittest discover -s pipeline/candidates -p 'test_*.py' -v
+      - name: Check SDK signed tag policy
+        run: python3 -B -m unittest discover -s pipeline/candidates/tag -p 'test_*.py'
