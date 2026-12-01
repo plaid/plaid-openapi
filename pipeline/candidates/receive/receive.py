@@ -88,6 +88,11 @@ def main():
     if run_id is None:
         print("No successful candidate with an available artifact")
         return
+    if not raw and os.environ["GITHUB_EVENT_NAME"] == "schedule":
+        prior = gh_api(f"repos/plaid/plaid-{lang}/pulls?head=plaid%3Asdk-candidate/{lang}/{run_id}&base=master&state=closed&per_page=2")
+        if prior:
+            print("This SDK candidate has already been reviewed or closed")
+            return
     sdk = Path.cwd()
     with tempfile.TemporaryDirectory() as tmp:
         m = verify(lang, run_id, sdk, Path(tmp))

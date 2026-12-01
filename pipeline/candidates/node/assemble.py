@@ -53,7 +53,7 @@ shutil.copytree(generated, sdk / "src")
 
 # Keep npm scripts, dependencies and exports under SDK owner review.
 package["version"] = new_version
-package_file.write_text(json.dumps(package, indent=2) + "\n")
+package_file.write_text(json.dumps(package, indent=4) + "\n")
 metadata_file = sdk / ".fern/metadata.json"
 metadata = json.loads(metadata_file.read_text())
 generator, = yaml.safe_load((source / "fern/generators.yml").read_text())["groups"]["ts-sdk"]["generators"]
