@@ -76,31 +76,42 @@ def merged_candidate(language, pr_number):
     return source_run[1], commit, head
 
 
+def retained_manifest(sdk, language, source_run, commit):
+    with tempfile.TemporaryDirectory() as temporary:
+        out = Path(temporary) / "verified"
+        verifier = Path(__file__).resolve().parents[1] / "receive/verify_merged.py"
+        subprocess.run(["python3", str(verifier), "--language", language, "--run-id", source_run,
+                        "--sdk", str(sdk.resolve()), "--commit", commit, "--output", str(out)], check=True)
+        return (out / "candidate.json").read_bytes()
+
+
 def verify(args):
     source_run, commit, head = merged_candidate(args.language, args.pr)
     remote = "https://github.com/" + REPOSITORIES[args.language] + ".git"
     git(args.sdk, "fetch", "--no-tags", remote, commit, head)
     base = oid(git(args.sdk, "rev-parse", commit + "^1"))
-    git(args.sdk, "checkout", "--detach", base)
-    with tempfile.TemporaryDirectory() as temporary:
-        out = Path(temporary) / "verified"
-        verifier = Path(__file__).resolve().parents[1] / "receive/verify.py"
-        subprocess.run(["python3", str(verifier), "--language", args.language, "--run-id", source_run,
-                        "--sdk", str(args.sdk.resolve()), "--output", str(out)], check=True)
-        manifest_bytes = (out / "candidate.json").read_bytes()
-        manifest = json.loads(manifest_bytes)
-        tree = oid(git(args.sdk, "write-tree"))
-        require(manifest["sdk_base"] == base and tree == git(args.sdk, "rev-parse", commit + "^{tree}")
-                and tree == git(args.sdk, "rev-parse", head + "^{tree}"),
-                "The reviewed and merged SDK trees must exactly match the attested patch")
-        version = manifest["version"]
-        require(re.fullmatch(VERSION, version) is not None, "Only stable versions can be auto-tagged")
-        outputs = dict(commit=commit, head=head, tree=tree, version=version, source_run=source_run,
-                       manifest=hashlib.sha256(manifest_bytes).hexdigest())
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as target:
-            for key, value in outputs.items():
-                print(f"{key}={value}", file=target)
-        print(f"Verified {args.language} {version} at merged commit {commit}, source run {source_run}")
+    tree = oid(git(args.sdk, "rev-parse", commit + "^{tree}"))
+    require(tree == git(args.sdk, "rev-parse", head + "^{tree}"), "The approved tree differs from the merged tree")
+    manifest_bytes = retained_manifest(args.sdk, args.language, source_run, commit)
+    manifest = json.loads(manifest_bytes)
+    require(manifest["sdk_base"] == base, "The signed base must be the merged commit's first parent")
+    version = manifest["version"]
+    require(re.fullmatch(VERSION, version) is not None, "Only stable versions can be auto-tagged")
+    if args.language == "node":
+        packaged_version = json.loads(git(args.sdk, "show", commit + ":package.json"))["version"]
+    else:
+        # Read the gem's literal version without evaluating code from the release.
+        source = git(args.sdk, "show", commit + ":lib/plaid/version.rb")
+        versions = re.findall(r'^  VERSION = "([0-9.]+)"$', source, re.MULTILINE)
+        require(len(versions) == 1, "Expected a single literal Ruby SDK version")
+        packaged_version = versions[0]
+    require(version == packaged_version, "Packaged SDK version differs from the signed candidate version")
+    outputs = dict(commit=commit, head=head, tree=tree, version=version, source_run=source_run,
+                   manifest=hashlib.sha256(manifest_bytes).hexdigest())
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as target:
+        for key, value in outputs.items():
+            print(f"{key}={value}", file=target)
+    print(f"Verified {args.language} {version} at merged commit {commit}, source run {source_run}")
 
 
 def release_tag(language, version):

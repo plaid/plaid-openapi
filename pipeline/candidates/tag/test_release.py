@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -65,6 +66,35 @@ class SignedTags(unittest.TestCase):
         with patch.object(release, "merged_candidate", return_value=("15", self.commit, self.commit)), \
              patch.object(release, "api", return_value={"object": {"sha": self.commit}}):
             release.sign(self.args)
+
+    def test_tag_uses_the_retained_manifest_and_full_reviewed_tree(self):
+        version = self.sdk / "lib/plaid/version.rb"
+        version.parent.mkdir(parents=True)
+        version.write_text('module Plaid\n  VERSION = "54.0.1"\nend\n')
+        git(self.sdk, "add", ".")
+        git(self.sdk, "commit", "-qm", "approved candidate")
+        git(self.sdk, "push", "-q", str(self.remote), "master")
+        merged = git(self.sdk, "rev-parse", "HEAD")
+        tree = git(self.sdk, "rev-parse", "HEAD^{tree}")
+        output = self.root / "output"
+        with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
+            for head, base, sdk_version, error in [
+                (merged, self.commit, "54.0.1", None),
+                (self.commit, self.commit, "54.0.1", "approved tree"),
+                (merged, "b" * 40, "54.0.1", "signed base"),
+                (merged, self.commit, "54.0.2", "Packaged SDK version"),
+            ]:
+                proof = json.dumps({"sdk_base": base, "version": sdk_version}).encode()
+                with self.subTest(head=head, base=base, sdk_version=sdk_version), \
+                        patch.object(release, "merged_candidate", return_value=("15", merged, head)), \
+                        patch.object(release, "retained_manifest", return_value=proof) as retained:
+                    if error:
+                        with self.assertRaisesRegex(ValueError, error):
+                            release.verify(self.args)
+                    else:
+                        release.verify(self.args)
+                        retained.assert_called_once_with(self.sdk, "ruby", "15", merged)
+                        self.assertIn(f"tree={tree}\n", output.read_text())
 
     def test_sign_and_retry_verify_same_immutable_tag(self):
         self.run_sign()
