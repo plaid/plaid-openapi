@@ -42,14 +42,31 @@ def settings() -> dict:
     return value
 
 
+def input_enabled(inputs: dict, key: str) -> bool:
+    value = inputs.get(key, False)
+    require(type(value) is bool or value in ("true", "false"), f"Invalid {key} value")
+    return value is True or value == "true"
+
+
+def production_enabled(event: dict) -> bool:
+    inputs = event.get("inputs") or {}
+    if not input_enabled(inputs, "open_signed_pr"):
+        return os.environ.get("SDK_PIPELINE_ENABLED") == "true"
+    return (os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+            and "rehearsal" in inputs and not input_enabled(inputs, "rehearsal")
+            and os.environ.get("GITHUB_REF_PROTECTED") == "true"
+            and os.environ.get("GITHUB_WORKFLOW_REF") == f"plaid/plaid-openapi/{WORKFLOW}@refs/heads/master"
+            and os.environ.get("GITHUB_WORKFLOW_SHA") == check_sha(os.environ.get("GITHUB_SHA", "")))
+
+
 def event_request(event_name: str, event: dict, values: dict) -> tuple[str, bool]:
     require(event_name in {"workflow_dispatch", "push", "schedule"}, "Unsupported generation trigger")
     inputs = event.get("inputs") or {}
-    require(isinstance(inputs, dict) and set(inputs) <= {"version", "rehearsal"}, "Unexpected generation input; spec and config always use the workflow commit")
+    require(isinstance(inputs, dict) and set(inputs) <= {"version", "rehearsal", "open_signed_pr"}, "Unexpected generation input; spec and config always use the workflow commit")
     require(not inputs or event_name == "workflow_dispatch", "Only manual dispatch accepts generation inputs")
-    requested_rehearsal = inputs.get("rehearsal", False)
-    require(type(requested_rehearsal) is bool or requested_rehearsal in ("true", "false"), "Invalid rehearsal value")
-    rehearsal = requested_rehearsal in (True, "true")
+    rehearsal = input_enabled(inputs, "rehearsal")
+    require(not input_enabled(inputs, "open_signed_pr") or ("rehearsal" in inputs and not rehearsal),
+            "Explicitly turn rehearsal off to open a signed SDK PR")
     version = inputs.get("version", "")
     if version:
         version_tuple(version)
@@ -66,7 +83,7 @@ def check_context(event: dict, values: dict, rehearsal: bool) -> tuple[str, str,
     require(os.environ.get("GITHUB_REF") == "refs/heads/" + values["config_branch"], "Generation workflow must run from trusted master")
     require(metadata.get("default_branch") == values["config_branch"], "Unexpected config default branch")
     require(not rehearsal or os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "Rehearsal requires manual dispatch")
-    require(rehearsal or os.environ.get("SDK_PIPELINE_ENABLED") == "true", "Production generation is disabled")
+    require(rehearsal or production_enabled(event), "Production generation is disabled")
     commit = check_sha(os.environ.get("GITHUB_SHA", ""))
     require(git(ROOT, "rev-parse", "HEAD") == commit, "Checkout differs from workflow commit")
     require(not git(ROOT, "status", "--porcelain"), "Generation checkout must be clean")

@@ -2,6 +2,7 @@
 import ast
 from pathlib import Path
 import re
+from types import SimpleNamespace
 import unittest
 
 import yaml
@@ -25,7 +26,7 @@ def needs_of(job):
     return {value} if isinstance(value, str) else set(value)
 
 
-def evaluate(expression, state):
+def evaluate(expression, state, **contexts):
     """Evaluate the workflow's small routing expression, not a copied routing table."""
     expression = expression.removeprefix("${{").removesuffix("}}").strip()
     expression = re.sub(r"needs\.([a-z0-9-]+)\.(result|outputs)(?:\.([a-z_]+))?",
@@ -33,7 +34,7 @@ def evaluate(expression, state):
     expression = expression.replace("github.run_id", "'123'")
     expression = expression.replace("always()", "True").replace("cancelled()", "False")
     expression = re.sub(r"!(?!=)", " not ", expression).replace("&&", " and ").replace("||", " or ")
-    return eval(expression, {"__builtins__": {}, "format": lambda pattern, value: pattern.format(value)})
+    return eval(expression, {"__builtins__": {}, "true": True, "false": False, "format": lambda pattern, value: pattern.format(value)}, contexts)
 
 
 class HostedWorkflowTests(unittest.TestCase):
@@ -41,6 +42,33 @@ class HostedWorkflowTests(unittest.TestCase):
     def setUpClass(cls):
         cls.workflow = yaml.safe_load((ROOT / ".github/workflows/generate-go-sdk.yml").read_text())
         cls.jobs = cls.workflow["jobs"]
+
+    def test_prepare_sign_and_pr_gates_for_disabled_automation(self):
+        dispatch = self.workflow[True]["workflow_dispatch"]["inputs"]
+        self.assertIs(dispatch["rehearsal"]["default"], True)
+        self.assertIs(dispatch["open_signed_pr"]["default"], False)
+        repo = SimpleNamespace(repository=SimpleNamespace(private=False, fork=False))
+        # event, automatic flag, rehearsal, one-off, protected, prepare, sign/open
+        cases = [
+            ("workflow_dispatch", "false", True, False, True, True, False),
+            ("workflow_dispatch", "false", False, False, True, False, False),
+            ("workflow_dispatch", "false", False, True, True, True, True),
+            ("workflow_dispatch", "false", False, True, False, False, False),
+            ("push", "false", False, True, True, False, False),
+            ("schedule", "false", False, True, True, False, False),
+            ("push", "true", False, False, True, True, True),
+            ("schedule", "true", False, False, True, True, True),
+        ]
+        for event, automatic, rehearsal, one_off, protected, prepare, sign in cases:
+            with self.subTest(event=event, automatic=automatic, rehearsal=rehearsal, one_off=one_off, protected=protected):
+                github = SimpleNamespace(repository="plaid/plaid-openapi", ref="refs/heads/master", ref_protected=protected,
+                                         event=repo, event_name=event)
+                ctx = dict(github=github, vars=SimpleNamespace(SDK_PIPELINE_ENABLED=automatic),
+                           inputs=SimpleNamespace(rehearsal=rehearsal, open_signed_pr=one_off))
+                state = {"generate": {"outputs": {"status": "generated", "rehearsal": str(rehearsal).lower()}}}
+                self.assertEqual(evaluate(self.jobs["prepare"]["if"], state, **ctx), prepare)
+                for name in ("attest-generation", "open-sdk-pr"):
+                    self.assertEqual(evaluate(self.jobs[name]["if"], state, **ctx), sign)
 
     def test_direct_generation_uses_no_private_repository_reader(self):
         for name in ("request-minor", "request-major"):
