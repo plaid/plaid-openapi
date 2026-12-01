@@ -1,0 +1,55 @@
+"""Artifact and patch contract shared by generation and the receiving repository."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parent
+SOURCE = "plaid/plaid-openapi"
+BRANCH = "master"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def policy(language):
+    require(language in {"node", "ruby"}, "Unknown SDK")
+    return json.loads((ROOT / language / "policy.json").read_text())
+
+
+def version(value):
+    require(isinstance(value, str) and re.fullmatch(r"(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}", value),
+            "Choose an explicit stable x.y.z version")
+    return value
+
+
+def git(repo, *args):
+    return subprocess.check_output(["git", "-C", str(repo), *args])
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def check_index(sdk, rules):
+    # Read NUL-delimited names so quoted or unusual paths cannot change the policy.
+    raw = git(sdk, "diff", "--cached", "--raw", "-z", "--no-renames", "HEAD").split(b"\0")
+    require(raw.pop() == b"" and raw and len(raw) % 2 == 0, "Expected a nonempty staged patch")
+    for header, name in zip(raw[::2], raw[1::2]):
+        old, new, _, _, change = header.decode("ascii").lstrip(":").split()
+        name = name.decode("utf-8")
+        require(change in {"A", "M", "D"} and {old, new} <= {"100644", "000000"}, "Only regular source files may change")
+        require(name in rules["generated_files"] or any(name.startswith(prefix) for prefix in rules["generated_trees"]),
+                f"Review change outside generated files: {name}")
+        require(not any(part in {"", ".", "..", ".git", ".github"} for part in name.split("/")), "Invalid generated path")
+    if rules["group"] == "ts-sdk":
+        before = json.loads(git(sdk, "show", "HEAD:package.json"))
+        after = json.loads(git(sdk, "show", ":package.json"))
+        from node.exports import update_exports
+        old = git(sdk, "ls-tree", "-z", "-r", "--name-only", "HEAD", "--", "src/api/resources").decode().split("\0")
+        new = git(sdk, "ls-files", "-z", "--", "src/api/resources").decode().split("\0")
+        expected = update_exports(before["exports"], old, new)
+        require(before | {"version": version(after["version"]), "exports": expected} == after, "Generated diff changed Node package controls")

@@ -1,0 +1,73 @@
+name: Build and sign an SDK candidate
+on:
+  workflow_call:
+    inputs:
+      language:
+        type: string
+        required: true
+      next_version:
+        type: string
+        required: true
+permissions: {}
+jobs:
+  build:
+    if: >-
+      github.repository == 'plaid/plaid-openapi' && github.ref == 'refs/heads/master' &&
+      (inputs.language == 'node' || inputs.language == 'ruby') &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: plaid/plaid-${{ inputs.language }}
+          ref: master
+          path: sdk
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - if: inputs.language == 'ruby'
+        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199
+        with:
+          ruby-version: '3.3'
+      - name: Build and test from the public spec
+        env:
+          SDK_DIR: ${{ github.workspace }}/sdk
+          OUTPUT_DIR: ${{ runner.temp }}/candidate
+          LANGUAGE: ${{ inputs.language }}
+          NEXT_VERSION: ${{ inputs.next_version }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sdk-venv"
+          "$RUNNER_TEMP/sdk-venv/bin/pip" install --require-hashes -r pipeline/legacy/requirements.txt
+          "$RUNNER_TEMP/sdk-venv/bin/python" -B pipeline/candidates/generate.py "$LANGUAGE" "$NEXT_VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-${{ inputs.language }}
+          path: ${{ runner.temp }}/candidate/
+          if-no-files-found: error
+          retention-days: 14
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-${{ inputs.language }}
+          path: candidate
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: candidate/candidate.json
+          push-to-registry: false
+          create-storage-record: false
