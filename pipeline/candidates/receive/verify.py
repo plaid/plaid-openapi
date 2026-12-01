@@ -9,10 +9,10 @@ import sys
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from common import BRANCH, SOURCE, check_index, git, policy, require, sha256, version
+from common import BRANCH, SOURCE, check_index, git, policy, require, sha256
+from receive.evidence import stage_evidence, verify_manifest
 
 SOURCE_ID = 296702792
-SIGNER = SOURCE + "/.github/workflows/sdk-candidate.yml"
 
 
 def api(path):
@@ -71,24 +71,8 @@ def verify(language, run_id, sdk, output):
     for kind in ("candidate", "signature"):
         artifact, = (a for a in candidates if a["name"] == kind + "-" + language and not a["expired"])
         download(artifact, output, kind)
-    manifest = output / "candidate.json"
-    results = json.loads(subprocess.check_output([
-        "gh", "attestation", "verify", str(manifest), "--bundle", str(output / "candidate.sigstore.json"), "--repo", SOURCE, "--source-ref", "refs/heads/" + BRANCH,
-        "--source-digest", commit, "--signer-workflow", SIGNER, "--signer-digest", commit,
-        "--deny-self-hosted-runners", "--format", "json",
-    ]))
-    run_uri = f"https://github.com/{SOURCE}/actions/runs/{run_id}/attempts/{run['run_attempt']}"
-    accepted = {run_uri}
-    if run["run_attempt"] == 1:
-        accepted.add(f"https://github.com/{SOURCE}/actions/runs/{run_id}")
-    certificates = [r["verificationResult"]["signature"]["certificate"] for r in results]
-    require(any(c["runInvocationURI"] in accepted and c["sourceRepositoryVisibilityAtSigning"] == "public" for c in certificates),
-            "The manifest was not signed by this public source run attempt")
-    m = json.loads(manifest.read_text())
-    require(set(m) == {"schema_version", "language", "version", "source_commit", "sdk_base", "patch_sha256", "package_name",
-                       "package_sha256"} and type(m["schema_version"]) is int and m["schema_version"] == 1
-            and m["language"] == language and m["source_commit"] == commit, "Unexpected signed manifest")
-    name = rules["package_name"].format(version=version(m["version"]))
+    m = verify_manifest(language, run_id, output, attempt=run["run_attempt"], expected_source=commit)
+    name = m["package_name"]
     patch = output / "candidate.patch"
     require(m["package_name"] == name and sha256(output / name) == m["package_sha256"]
             and sha256(patch) == m["patch_sha256"], "Signed content digest mismatch")
@@ -96,6 +80,8 @@ def verify(language, run_id, sdk, output):
             "Candidate was built for another SDK commit; regenerate from the current base")
     git(sdk, "apply", "--cached", "--binary", "--whitespace=nowarn", str(patch.resolve()))
     check_index(sdk, rules)
+    require(git(sdk, "write-tree").decode().strip() == m["sdk_tree"], "Patch does not reproduce the signed SDK tree")
+    stage_evidence(sdk, output)
     return m
 
 

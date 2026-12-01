@@ -9,7 +9,7 @@ import tempfile
 import urllib.request
 import yaml
 
-from common import ROOT, check_index, git, policy, require, sha256, version
+from common import ROOT, check_index, git, policy, require, sha256, source_patch, version
 
 SOURCE_DIR = ROOT.parents[1]
 
@@ -73,9 +73,9 @@ install_cli(Path(sys.argv[1]), {"cli_version": sys.argv[2], "cli_sha256":
     git(sdk, "add", "-A")
     check_index(sdk, rules)
     patch = output / "candidate.patch"
-    patch.write_bytes(git(sdk, "diff", "--cached", "--full-index", "--binary", "--no-renames", "HEAD"))
-    manifest = dict(schema_version=1, language=language, version=next_version, source_commit=source_sha,
-                    sdk_base=sdk_base, patch_sha256=sha256(patch), package_name=package.name, package_sha256=sha256(package))
+    patch.write_bytes(source_patch(sdk))
+    manifest = dict(schema_version=2, language=language, version=next_version, source_commit=source_sha,
+                    sdk_base=sdk_base, sdk_tree=git(sdk, "write-tree").decode().strip(), patch_sha256=sha256(patch), package_name=package.name, package_sha256=sha256(package))
     (output / "candidate.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
 
 
