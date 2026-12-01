@@ -1,6 +1,10 @@
 name: Verify and sign a reviewed SDK candidate
 on:
   workflow_call:
+    secrets:
+      SDK_CIRCLECI_READ_TOKEN: {required: false}
+      SDK_RELEASE_APP_PRIVATE_KEY: {required: false}
+      SDK_SIGNING_PRIVATE_KEY: {required: false}
     inputs:
       language:
         type: string
@@ -20,6 +24,7 @@ jobs:
   verify:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    environment: sdk-ci-verification
     permissions:
       contents: read
       pull-requests: read
@@ -28,6 +33,7 @@ jobs:
       attestations: read
     outputs:
       commit: ${{ steps.verify.outputs.commit }}
+      head: ${{ steps.verify.outputs.head }}
       tree: ${{ steps.verify.outputs.tree }}
       version: ${{ steps.verify.outputs.version }}
       manifest: ${{ steps.verify.outputs.manifest }}
@@ -60,8 +66,15 @@ jobs:
           LANGUAGE: ${{ inputs.language }}
           PR: ${{ inputs.pr }}
           SDK_CANDIDATE_APP_SLUG: ${{ vars.SDK_CANDIDATE_APP_SLUG }}
-          SDK_CANDIDATE_CI_ACTOR_ID: ${{ vars.SDK_CANDIDATE_CI_ACTOR_ID }}
         run: python3 control/pipeline/candidates/tag/release.py verify --sdk sdk --language "$LANGUAGE" --pr "$PR"
+
+      - name: Confirm the exact approved commit with CircleCI
+        env:
+          SDK_CIRCLECI_READ_TOKEN: ${{ secrets.SDK_CIRCLECI_READ_TOKEN }}
+          LANGUAGE: ${{ inputs.language }}
+          SOURCE_RUN: ${{ steps.verify.outputs.source_run }}
+          HEAD: ${{ steps.verify.outputs.head }}
+        run: python3 control/pipeline/candidates/tag/circleci.py "$GITHUB_REPOSITORY" "sdk-candidate/$LANGUAGE/$SOURCE_RUN" "$HEAD"
 
   sign:
     needs: verify
@@ -99,7 +112,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SDK_SIGNED_TAGS_ENABLED: ${{ vars.SDK_SIGNED_TAGS_ENABLED }}
           SDK_CANDIDATE_APP_SLUG: ${{ vars.SDK_CANDIDATE_APP_SLUG }}
-          SDK_CANDIDATE_CI_ACTOR_ID: ${{ vars.SDK_CANDIDATE_CI_ACTOR_ID }}
           SDK_SIGNING_PUBLIC_KEY: ${{ vars.SDK_SIGNING_PUBLIC_KEY }}
           SDK_SIGNING_PRIVATE_KEY: ${{ secrets.SDK_SIGNING_PRIVATE_KEY }}
           SDK_RELEASE_TOKEN: ${{ steps.publisher.outputs.token }}
@@ -108,11 +120,12 @@ jobs:
           LANGUAGE: ${{ inputs.language }}
           PR: ${{ inputs.pr }}
           COMMIT: ${{ needs.verify.outputs.commit }}
+          HEAD: ${{ needs.verify.outputs.head }}
           TREE: ${{ needs.verify.outputs.tree }}
           VERSION: ${{ needs.verify.outputs.version }}
           MANIFEST: ${{ needs.verify.outputs.manifest }}
           SOURCE_RUN: ${{ needs.verify.outputs.source_run }}
         run: >-
           python3 control/pipeline/candidates/tag/release.py sign --sdk sdk --language "$LANGUAGE"
-          --pr "$PR" --commit "$COMMIT" --tree "$TREE" --version "$VERSION" --manifest "$MANIFEST"
+          --pr "$PR" --commit "$COMMIT" --head "$HEAD" --tree "$TREE" --version "$VERSION" --manifest "$MANIFEST"
           --source-run "$SOURCE_RUN"

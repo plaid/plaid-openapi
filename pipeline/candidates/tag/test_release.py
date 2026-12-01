@@ -53,7 +53,7 @@ class SignedTags(unittest.TestCase):
         self.commit = git(self.sdk, "rev-parse", "HEAD")
         key = self.root / "signing-key"
         subprocess.run(["ssh-keygen", "-qt", "ed25519", "-N", "", "-f", str(key)], check=True)
-        self.args = SimpleNamespace(sdk=self.sdk, commit=self.commit, source_run="15", language="ruby", pr="12",
+        self.args = SimpleNamespace(sdk=self.sdk, head=self.commit, commit=self.commit, source_run="15", language="ruby", pr="12",
                                     tree=git(self.sdk, "rev-parse", "HEAD^{tree}"), version="54.0.1", manifest="a" * 64)
         env = patch.dict(os.environ, {"SDK_SIGNED_TAGS_ENABLED": "true", "SDK_RELEASE_APP_SLUG": "publisher",
                                       "ACTUAL_RELEASE_APP_SLUG": "publisher", "SDK_CANDIDATE_APP_SLUG": "creator", "SDK_SIGNING_PRIVATE_KEY": key.read_text(),
