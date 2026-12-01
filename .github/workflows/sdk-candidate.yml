@@ -66,8 +66,19 @@ jobs:
         with:
           name: candidate-${{ inputs.language }}
           path: candidate
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      - id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: candidate/candidate.json
           push-to-registry: false
           create-storage-record: false
+      - name: Save the signature for the receiving SDK
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: cp "$BUNDLE" "$RUNNER_TEMP/candidate.sigstore.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signature-${{ inputs.language }}
+          path: ${{ runner.temp }}/candidate.sigstore.json
+          if-no-files-found: error
+          retention-days: 14

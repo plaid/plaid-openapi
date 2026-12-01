@@ -33,6 +33,29 @@ def latest(language):
     return None
 
 
+def download(artifact, output, kind):
+    require(artifact["size_in_bytes"] < 100_000_000, "Candidate artifact is too large")
+    archive = output / "download.zip"
+    with archive.open("xb") as target:
+        subprocess.run(["gh", "api", f"repos/{SOURCE}/actions/artifacts/{artifact['id']}/zip"], stdout=target, check=True)
+    require(artifact["digest"] == "sha256:" + sha256(archive), "Downloaded archive differs from GitHub's artifact digest")
+    with zipfile.ZipFile(archive) as z:
+        files = z.infolist()
+        require(len({f.filename for f in files}) == len(files) and
+                all(re.fullmatch(r"[A-Za-z0-9._-]+", f.filename) and f.filename not in {".", "..", "download.zip"}
+                    and 0 < f.file_size <= 100_000_000 for f in files), "Invalid candidate archive")
+        if kind == "candidate":
+            require(len(files) == 3 and z.getinfo("candidate.json").file_size <= 8192 and "candidate.patch" in z.namelist(),
+                    "Unexpected candidate archive contents")
+        else:
+            require(z.namelist() == ["candidate.sigstore.json"] and files[0].file_size <= 1_000_000,
+                    "Unexpected signature archive contents")
+        for entry in files:
+            with z.open(entry) as src, (output / entry.filename).open("xb") as dest:
+                shutil.copyfileobj(src, dest)
+    archive.unlink()
+
+
 def verify(language, run_id, sdk, output):
     rules = policy(language)
     require(isinstance(run_id, int) and run_id > 0, "Invalid candidate run")
@@ -43,27 +66,14 @@ def verify(language, run_id, sdk, output):
     commit = run["head_sha"]
     require(re.fullmatch("[a-f0-9]{40}", commit), "Invalid source commit")
     candidates = api(f"actions/runs/{run_id}/artifacts?per_page=100")["artifacts"]
-    artifact, = (a for a in candidates if a["name"] == "candidate-" + language and not a["expired"])
-    require(artifact["size_in_bytes"] < 100_000_000, "Candidate artifact is too large")
     output.mkdir(exist_ok=True, parents=True)
     require(not any(output.iterdir()), "Expected an empty verification directory")
-    archive = output / "download.zip"
-    with archive.open("xb") as target:
-        subprocess.run(["gh", "api", f"repos/{SOURCE}/actions/artifacts/{artifact['id']}/zip"], stdout=target, check=True)
-    require(artifact["digest"] == "sha256:" + sha256(archive), "Downloaded archive differs from GitHub's artifact digest")
-    with zipfile.ZipFile(archive) as z:
-        files = z.infolist()
-        require(len(files) == 3 and len({f.filename for f in files}) == 3 and
-                all(re.fullmatch(r"[A-Za-z0-9._-]+", f.filename) and f.filename not in {".", "..", "download.zip"}
-                    and 0 < f.file_size <= 100_000_000 for f in files), "Invalid candidate archive")
-        require(z.getinfo("candidate.json").file_size <= 8192, "Invalid candidate manifest")
-        for entry in files:
-            with z.open(entry) as src, (output / entry.filename).open("xb") as dest:
-                shutil.copyfileobj(src, dest)
-    archive.unlink()
+    for kind in ("candidate", "signature"):
+        artifact, = (a for a in candidates if a["name"] == kind + "-" + language and not a["expired"])
+        download(artifact, output, kind)
     manifest = output / "candidate.json"
     results = json.loads(subprocess.check_output([
-        "gh", "attestation", "verify", str(manifest), "--repo", SOURCE, "--source-ref", "refs/heads/" + BRANCH,
+        "gh", "attestation", "verify", str(manifest), "--bundle", str(output / "candidate.sigstore.json"), "--repo", SOURCE, "--source-ref", "refs/heads/" + BRANCH,
         "--source-digest", commit, "--signer-workflow", SIGNER, "--signer-digest", commit,
         "--deny-self-hosted-runners", "--format", "json",
     ]))
@@ -71,8 +81,9 @@ def verify(language, run_id, sdk, output):
     accepted = {run_uri}
     if run["run_attempt"] == 1:
         accepted.add(f"https://github.com/{SOURCE}/actions/runs/{run_id}")
-    require(any(r["verificationResult"]["signature"]["certificate"]["runInvocationURI"] in accepted for r in results),
-            "The manifest was not signed in this source run attempt")
+    certificates = [r["verificationResult"]["signature"]["certificate"] for r in results]
+    require(any(c["runInvocationURI"] in accepted and c["sourceRepositoryVisibilityAtSigning"] == "public" for c in certificates),
+            "The manifest was not signed by this public source run attempt")
     m = json.loads(manifest.read_text())
     require(set(m) == {"schema_version", "language", "version", "source_commit", "sdk_base", "patch_sha256", "package_name",
                        "package_sha256"} and type(m["schema_version"]) is int and m["schema_version"] == 1
