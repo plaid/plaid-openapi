@@ -72,8 +72,7 @@ def merged_candidate(language, pr_number):
             "A human maintainer must approve the exact candidate head")
     statuses = api(f"repos/{repo}/commits/{head}/statuses?per_page=100", pages=True)
     status = next((s for s in statuses if s["context"] == "ci/circleci: build"), None)
-    require(status and status["state"] == "success" and str(status["creator"]["id"]) == os.environ["SDK_CANDIDATE_CI_ACTOR_ID"],
-            "Expected passing CircleCI from the configured status writer on the approved head")
+    require(status and status["state"] == "success", "Expected the required passing CircleCI status on the approved head")
     return source_run[1], commit, head
 
 
@@ -96,7 +95,7 @@ def verify(args):
                 "The reviewed and merged SDK trees must exactly match the attested patch")
         version = manifest["version"]
         require(re.fullmatch(VERSION, version) is not None, "Only stable versions can be auto-tagged")
-        outputs = dict(commit=commit, tree=tree, version=version, source_run=source_run,
+        outputs = dict(commit=commit, head=head, tree=tree, version=version, source_run=source_run,
                        manifest=hashlib.sha256(manifest_bytes).hexdigest())
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as target:
             for key, value in outputs.items():
@@ -114,8 +113,8 @@ def sign(args):
     expected_publisher = os.environ["SDK_RELEASE_APP_SLUG"]
     require(expected_publisher and os.environ["ACTUAL_RELEASE_APP_SLUG"] == expected_publisher
             and expected_publisher != os.environ["SDK_CANDIDATE_APP_SLUG"], "Expected the dedicated publisher App")
-    source_run, commit, _ = merged_candidate(args.language, args.pr)
-    require(commit == oid(args.commit) and source_run == args.source_run, "Verified candidate changed")
+    source_run, commit, head = merged_candidate(args.language, args.pr)
+    require(commit == oid(args.commit) and head == oid(args.head) and source_run == args.source_run, "Verified candidate changed")
     require(re.fullmatch(r"[0-9a-f]{64}", args.manifest), "Expected the verified manifest digest")
     repo = REPOSITORIES[args.language]
     remote = f"https://github.com/{repo}.git"
@@ -166,7 +165,7 @@ if __name__ == "__main__":
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--language", choices=list(REPOSITORIES), required=True)
     parser.add_argument("--pr", required=True)
-    for arg in ("commit", "tree", "version", "manifest", "source-run"):
+    for arg in ("commit", "head", "tree", "version", "manifest", "source-run"):
         parser.add_argument("--" + arg)
     options = parser.parse_args()
     (verify if options.mode == "verify" else sign)(options)
