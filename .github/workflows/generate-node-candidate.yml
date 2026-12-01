@@ -1,0 +1,25 @@
+name: Generate a Node SDK candidate
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate version (defaults to the next minor)
+        required: false
+        type: string
+  push:
+    branches: [master]
+    paths: ['2020-09-14.yml', 'fern/generators.yml', 'fern/openapi-overlay.yml']
+permissions: {}
+jobs:
+  candidate:
+    if: >-
+      github.repository == 'plaid/plaid-openapi' && github.ref == 'refs/heads/master' &&
+      (github.event_name == 'workflow_dispatch' || vars.NODE_SDK_GENERATE == 'true')
+    uses: ./.github/workflows/sdk-candidate.yml
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    with:
+      language: node
+      next_version: ${{ inputs.version || '' }}
