@@ -216,7 +216,9 @@ class PipelineTests(unittest.TestCase):
         for name in ("pull_request", "pull_request_target", "repository_dispatch"):
             with self.subTest(name=name), self.assertRaises(common.PipelineError):
                 generate.event_request(name, {}, self.values)
-        for inputs in ({"spec_commit": "a" * 40}, {"url": "https://example.invalid/spec"}, {"rehearsal": "unexpected"}):
+        for inputs in ({"spec_commit": "a" * 40}, {"url": "https://example.invalid/spec"}, {"rehearsal": "unexpected"},
+                       {"open_signed_pr": True}, {"open_signed_pr": True, "rehearsal": True},
+                       {"open_signed_pr": "unexpected", "rehearsal": False}):
             with self.subTest(inputs=inputs), self.assertRaises(common.PipelineError):
                 generate.event_request("workflow_dispatch", {"inputs": inputs}, self.values)
 
@@ -236,6 +238,20 @@ class PipelineTests(unittest.TestCase):
                 generate.check_context(value, self.values, False)
         with patch.dict(os.environ, baseline, clear=True), patch.object(generate, "git", side_effect=["a" * 40, ""]):
             self.assertEqual(generate.check_context(event, self.values, False), ("plaid/plaid-openapi", "a" * 40, "123"))
+
+    def test_manual_generation_authorization_is_bound_to_reviewed_workflow_sha(self):
+        event = {"inputs": {"rehearsal": False, "open_signed_pr": True},
+                 "repository": {"full_name": "plaid/plaid-openapi", "private": False, "fork": False, "default_branch": "master"}}
+        env = {"GITHUB_EVENT_NAME": "workflow_dispatch", "SDK_PIPELINE_ENABLED": "false",
+               "GITHUB_REPOSITORY": "plaid/plaid-openapi", "GITHUB_REF": "refs/heads/master", "GITHUB_REF_PROTECTED": "true",
+               "GITHUB_RUN_ID": "123", "GITHUB_SHA": "a" * 40, "GITHUB_WORKFLOW_SHA": "a" * 40,
+               "GITHUB_WORKFLOW_REF": "plaid/plaid-openapi/.github/workflows/generate-go-sdk.yml@refs/heads/master"}
+        self.assertEqual(generate.event_request("workflow_dispatch", event, self.values), ("", False))
+        with patch.dict(os.environ, env, clear=True), patch.object(generate, "git", side_effect=["a" * 40, ""]):
+            self.assertEqual(generate.check_context(event, self.values, False), ("plaid/plaid-openapi", "a" * 40, "123"))
+        for overrides in ({"GITHUB_REF": "refs/heads/other"}, {"GITHUB_WORKFLOW_SHA": "b" * 40}, {"GITHUB_REF_PROTECTED": "false"}):
+            with self.subTest(overrides=overrides), patch.dict(os.environ, env | overrides, clear=True), self.assertRaises(common.PipelineError):
+                generate.check_context(event, self.values, False)
 
     def test_spec_uses_exact_config_commit_even_if_newer_spec_is_available(self):
         source = self.root / "source"
