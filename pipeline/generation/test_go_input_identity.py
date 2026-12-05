@@ -89,6 +89,16 @@ class GoInputIdentityTests(unittest.TestCase):
             with self.subTest(case=index):
                 self.assertEqual(self.changed("fern/generators.yml", document), self.before)
 
+    def test_candidate_pipeline_changes_are_independent_of_go_but_shared_inputs_still_count(self):
+        for name in ("pipeline/candidates/common.py", "pipeline/candidates/node/build.sh", "pipeline/candidates/ruby/policy.json"):
+            self.write(name, "candidate control\n")
+        self.commit()
+        self.assertEqual(generate.config_digest(self.repo), self.before)
+
+        self.write("fern/openapi-overlay.yml", "overlay: 1.0.0\nactions: [{target: '$.info'}]\n")
+        self.commit()
+        self.assertNotEqual(generate.config_digest(self.repo), self.before)
+
     def test_shared_cli_version_is_overridden_and_does_not_change_go_inputs(self):
         for value in ("6.1.0", "latest", None):
             shared = {"organization": "example"}
