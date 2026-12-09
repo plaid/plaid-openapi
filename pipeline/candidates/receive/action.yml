@@ -1,0 +1,39 @@
+name: Receive a signed SDK candidate
+description: Verify the openapi candidate and optionally open a draft PR in the SDK repository
+inputs:
+  language:
+    required: true
+    description: SDK language
+  run-id:
+    required: false
+    default: ''
+    description: A successful source workflow run, or empty to find its latest candidate
+  mode:
+    required: true
+    description: verify or open
+outputs:
+  run-id:
+    description: Verified source workflow run
+    value: ${{ steps.receive.outputs.run-id }}
+  sdk-base:
+    description: SDK commit used as the candidate base
+    value: ${{ steps.receive.outputs.sdk-base }}
+  source-commit:
+    description: Exact OpenAPI commit used for generation
+    value: ${{ steps.receive.outputs.source-commit }}
+  version:
+    description: Candidate SDK version
+    value: ${{ steps.receive.outputs.version }}
+  pr-url:
+    description: Draft SDK pull request, when opened
+    value: ${{ steps.receive.outputs.pr-url }}
+runs:
+  using: composite
+  steps:
+    - id: receive
+      shell: bash
+      env:
+        CANDIDATE_LANGUAGE: ${{ inputs.language }}
+        SOURCE_RUN_ID: ${{ inputs.run-id }}
+        CANDIDATE_MODE: ${{ inputs.mode }}
+      run: python3 -B "$GITHUB_ACTION_PATH/receive.py"

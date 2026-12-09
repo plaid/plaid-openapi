@@ -127,6 +127,9 @@ def config_digest(repo: Path) -> str:
         if path == "2020-09-14.yml" or path == WORKFLOW:
             selected.append([path, mode, digest])
         elif path.startswith(("fern/", "pipeline/")):
+            # Node and Ruby candidates use a separate generator and release workflow.
+            if path.startswith("pipeline/candidates/"):
+                continue
             name = Path(path).name
             # Keep runtime changes conservative, including new helper files.
             # Docs/tests are recorded by the source commit but do not warrant a release.

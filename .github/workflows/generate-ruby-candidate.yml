@@ -1,0 +1,30 @@
+name: Generate Ruby SDK candidate
+on:
+  workflow_dispatch:
+    inputs:
+      next_version:
+        description: Optional stable gem version override
+        required: false
+        type: string
+  push:
+    branches: [master]
+    paths:
+      - 2020-09-14.yml
+      - fern/generators.yml
+      - fern/openapi-overlay.yml
+
+permissions: {}
+
+jobs:
+  generate:
+    if: >-
+      github.repository == 'plaid/plaid-openapi' && github.ref == 'refs/heads/master' &&
+      (github.event_name == 'workflow_dispatch' || vars.RUBY_SDK_GENERATE == 'true')
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/sdk-candidate.yml
+    with:
+      language: ruby
+      next_version: ${{ inputs.next_version || '' }}

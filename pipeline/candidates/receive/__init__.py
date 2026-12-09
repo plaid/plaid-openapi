@@ -1,0 +1,1 @@
+"""SDK candidate receipt verification."""

@@ -1,0 +1,120 @@
+name: Auto-merge a verified non-breaking SDK candidate
+on:
+  workflow_call:
+    secrets:
+      SDK_CIRCLECI_READ_TOKEN: {required: false}
+      SDK_MERGE_APP_PRIVATE_KEY: {required: false}
+    inputs:
+      language:
+        type: string
+        required: true
+      controls_commit:
+        description: Reviewed commit in plaid/plaid-openapi
+        type: string
+        required: true
+      pr:
+        description: Optional candidate PR number (blank discovers the open ready candidate)
+        type: string
+        default: ''
+      merge:
+        description: Merge the verified candidate PR when SDK_AUTOMERGE_ENABLED is true
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: sdk-ci-verification
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+      attestations: read
+    outputs:
+      ready: ${{ steps.verify.outputs.ready }}
+      pr: ${{ steps.verify.outputs.pr }}
+      base: ${{ steps.verify.outputs.base }}
+      head: ${{ steps.verify.outputs.head }}
+    steps:
+      - name: Check control revision and destination
+        env:
+          CONTROL: ${{ inputs.controls_commit }}
+          LANGUAGE: ${{ inputs.language }}
+        run: |
+          [[ "$CONTROL" =~ ^[0-9a-f]{40}$ && "$GITHUB_REF" == refs/heads/master ]]
+          [[ "$LANGUAGE" == node || "$LANGUAGE" == ruby || "$LANGUAGE" == python || "$LANGUAGE" == java ]]
+          [[ "$GITHUB_REPOSITORY" == "plaid/plaid-$LANGUAGE" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: plaid/plaid-openapi
+          ref: ${{ inputs.controls_commit }}
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: master
+          path: sdk
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify non-breaking candidate, attestation, patch and CircleCI
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_CIRCLECI_READ_TOKEN: ${{ secrets.SDK_CIRCLECI_READ_TOKEN }}
+          SDK_CANDIDATE_APP_SLUG: ${{ vars.SDK_CANDIDATE_APP_SLUG }}
+          SDK_MERGE_APP_SLUG: ${{ vars.SDK_MERGE_APP_SLUG }}
+          SDK_AUTOMERGE_ENABLED: 'false'
+          LANGUAGE: ${{ inputs.language }}
+          PR: ${{ inputs.pr }}
+        run: python3 control/pipeline/candidates/merge/merge.py verify --sdk sdk --language "$LANGUAGE" --pr "$PR"
+
+  merge:
+    needs: verify
+    if: needs.verify.outputs.ready == 'true' && inputs.merge && vars.SDK_AUTOMERGE_ENABLED == 'true' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: sdk-candidate-merge
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: plaid/plaid-openapi
+          ref: ${{ inputs.controls_commit }}
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: master
+          path: sdk
+          persist-credentials: false
+      - name: Mint merger App token for this repository
+        id: merger
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
+        with:
+          client-id: ${{ vars.SDK_MERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SDK_MERGE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: read
+          permission-administration: read
+          permission-statuses: read
+      - name: Verify ruleset and merge the pinned candidate head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_AUTOMERGE_ENABLED: ${{ vars.SDK_AUTOMERGE_ENABLED }}
+          SDK_REVIEW_RULESET_ID: ${{ vars.SDK_REVIEW_RULESET_ID }}
+          SDK_CANDIDATE_APP_SLUG: ${{ vars.SDK_CANDIDATE_APP_SLUG }}
+          SDK_MERGE_APP_SLUG: ${{ vars.SDK_MERGE_APP_SLUG }}
+          SDK_RELEASE_APP_SLUG: ${{ vars.SDK_RELEASE_APP_SLUG }}
+          ACTUAL_MERGE_APP_SLUG: ${{ steps.merger.outputs.app-slug }}
+          SDK_MERGE_TOKEN: ${{ steps.merger.outputs.token }}
+          LANGUAGE: ${{ inputs.language }}
+          PR: ${{ needs.verify.outputs.pr }}
+          BASE: ${{ needs.verify.outputs.base }}
+          HEAD: ${{ needs.verify.outputs.head }}
+        run: python3 control/pipeline/candidates/merge/merge.py merge --sdk sdk --language "$LANGUAGE" --pr "$PR" --base "$BASE" --head "$HEAD"
