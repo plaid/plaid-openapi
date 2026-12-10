@@ -348,3 +348,34 @@ class BreakingDetectionTests(unittest.TestCase):
         git(self.source, "commit", "-qm", "ruby config edit")
         breaking, _ = self.run_is_breaking(diff_rc=0)
         self.assertTrue(breaking)
+
+    def test_go_settings_change_forces_breaking(self):
+        settings_path = self.source / "pipeline/generation/settings.json"
+        settings_path.parent.mkdir(parents=True)
+        settings_path.write_text(json.dumps({"cli_version": "5.193.2", "go_floor": "1.21.13"}))
+        go_policy = {
+            "group": "go-sdk",
+            "generator": "fernapi/fern-go-sdk",
+            "generator_version": "1.70.3",
+            "generator_digest": "sha256:" + "a" * 64,
+        }
+        go_policy_path = self.source / "pipeline/candidates/go/policy.json"
+        go_policy_path.parent.mkdir(parents=True)
+        go_policy_path.write_text(json.dumps(go_policy))
+        gen_yml = (self.source / "fern/generators.yml").read_text() + (
+            "  go-sdk:\n    generators:\n      - name: fernapi/fern-go-sdk\n        version: 1.70.3\n"
+        )
+        (self.source / "fern/generators.yml").write_text(gen_yml)
+        git(self.source, "add", "-A")
+        git(self.source, "commit", "-qm", "add go settings")
+        prev = git(self.source, "rev-parse", "HEAD").decode().strip()
+        meta = {"cliVersion": "5.193.2", "generatorName": "fernapi/fern-go-sdk", "generatorVersion": "1.70.3"}
+        self.assertFalse(candidate_generate.generation_inputs_changed(
+            self.source, prev, "go", "go-sdk", "5.193.2", go_policy, meta,
+        ))
+        settings_path.write_text(json.dumps({"cli_version": "5.193.2", "go_floor": "1.22.0"}))
+        git(self.source, "add", str(settings_path))
+        git(self.source, "commit", "-qm", "bump go_floor")
+        self.assertTrue(candidate_generate.generation_inputs_changed(
+            self.source, prev, "go", "go-sdk", "5.193.2", go_policy, meta,
+        ))

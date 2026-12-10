@@ -91,7 +91,13 @@ def generation_inputs_changed(source_dir, prev_commit, language, group, cli_vers
         # Previous release predated this pipeline; generatorName/Version/CLI were checked
         # against .fern/metadata.json above.
         return False
-    return json.loads(prev_policy_res.stdout) != rules
+    if json.loads(prev_policy_res.stdout) != rules:
+        return True
+    if language == "go":
+        prev_settings = git(source_dir, "show", f"{prev_commit}:pipeline/generation/settings.json")
+        if prev_settings != (source_dir / "pipeline/generation/settings.json").read_bytes():
+            return True
+    return False
 
 
 def is_breaking_candidate(source_dir, work, language, group, base_version, next_version,
@@ -143,6 +149,11 @@ def main():
             "Generation must start from clean source and SDK revisions")
     if language == "go":
         go_settings = json.loads((SOURCE_DIR / "pipeline/generation/settings.json").read_text(encoding="utf-8"))
+        require(
+            (go_settings["generator_image"], go_settings["generator_version"], go_settings["generator_digest"])
+            == (rules["generator"], rules["generator_version"], rules["generator_digest"]),
+            "Review Go generator settings and policy.json agreement",
+        )
         go_cli = go_settings["cli_version"]
         inputs_breaking = (
             int(next_version.split(".")[0]) != int(base_version.split(".")[0])

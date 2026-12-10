@@ -5,14 +5,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import re
-import shutil
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "pipeline/generation"))
 sys.path.insert(0, str(ROOT / "pipeline/candidates"))
+sys.path.insert(0, str(ROOT / "pipeline/generation"))
 
 from changelog import update_sdk_changelog
 import common as gen_common
@@ -88,7 +86,7 @@ def build_go_candidate(
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     metadata.update(
         originGitCommit=source_commit,
-        originGitCommitIsDirty=True,
+        originGitCommitIsDirty=False,
         invokedBy="ci",
         ciProvider="github",
         requestedVersion="v" + next_version,
