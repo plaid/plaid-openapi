@@ -11,7 +11,8 @@ on:
         required: true
       pr:
         type: string
-        required: true
+        required: false
+        default: ''
       controls_commit:
         description: Reviewed commit in plaid/plaid-openapi
         type: string
@@ -31,6 +32,7 @@ jobs:
       statuses: read
       attestations: read
     outputs:
+      pr: ${{ steps.verify.outputs.pr }}
       commit: ${{ steps.verify.outputs.commit }}
       head: ${{ steps.verify.outputs.head }}
       tree: ${{ steps.verify.outputs.tree }}
@@ -63,7 +65,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LANGUAGE: ${{ inputs.language }}
-          PR: ${{ inputs.pr }}
+          PR: ${{ needs.verify.outputs.pr }}
           SDK_CANDIDATE_APP_SLUG: ${{ vars.SDK_CANDIDATE_APP_SLUG }}
           SDK_MERGE_APP_SLUG: ${{ vars.SDK_MERGE_APP_SLUG }}
         run: python3 control/pipeline/candidates/tag/release.py verify --sdk sdk --language "$LANGUAGE" --pr "$PR"

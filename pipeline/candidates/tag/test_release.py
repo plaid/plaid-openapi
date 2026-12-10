@@ -32,6 +32,48 @@ class ReviewedHeads(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stable release version"):
             release.release_tag("ruby", "54.0.1-rc.1")
 
+    def test_merged_candidate_discovers_pr_from_push_sha_when_pr_omitted(self):
+        push_sha = "a" * 40
+        head_sha = "b" * 40
+        associated = [
+            {
+                "number": 731,
+                "merged_at": "2026-12-10T23:41:12Z",
+                "merge_commit_sha": push_sha,
+                "base": {"repo": {"full_name": "plaid/plaid-node"}, "ref": "master"},
+                "head": {"repo": {"full_name": "plaid/plaid-node"}, "ref": "sdk-candidate/node/48671710579"},
+            }
+        ]
+        pr = {
+            "merged": True,
+            "base": {"repo": {"full_name": "plaid/plaid-node"}, "ref": "master"},
+            "head": {"repo": {"full_name": "plaid/plaid-node"}, "ref": "sdk-candidate/node/48671710579", "sha": head_sha},
+            "user": {"type": "Bot", "id": 10},
+            "merge_commit_sha": push_sha,
+            "merged_by": {"type": "Bot", "id": 20},
+        }
+        env = {
+            "GITHUB_REPOSITORY": "plaid/plaid-node",
+            "GITHUB_REF": "refs/heads/master",
+            "GITHUB_SHA": push_sha,
+            "SDK_CANDIDATE_APP_SLUG": "creator",
+            "SDK_MERGE_APP_SLUG": "merger",
+        }
+        with patch.dict(os.environ, env), patch.object(
+            release,
+            "api",
+            side_effect=[
+                associated,
+                pr,
+                {"type": "Bot", "id": 10},
+                [],
+                {"type": "Bot", "id": 20},
+                [{"context": "ci/circleci: build", "state": "success"}],
+            ],
+        ):
+            pr_num, run_id, commit, head, auto_merged = release.merged_candidate("node", "")
+        self.assertEqual((pr_num, run_id, commit, head, auto_merged), ("731", "48671710579", push_sha, head_sha, True))
+
 
 class SignedTags(unittest.TestCase):
     def setUp(self):
@@ -66,7 +108,7 @@ class SignedTags(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def run_sign(self):
-        with patch.object(release, "merged_candidate", return_value=("15", self.commit, self.commit, False)), \
+        with patch.object(release, "merged_candidate", return_value=("12", "15", self.commit, self.commit, False)), \
              patch.object(release, "api", return_value={"object": {"sha": self.commit}}):
             release.sign(self.args)
 
@@ -89,7 +131,7 @@ class SignedTags(unittest.TestCase):
             ]:
                 proof = json.dumps({"sdk_base": base, "version": sdk_version}).encode()
                 with self.subTest(head=head, base=base, sdk_version=sdk_version), \
-                        patch.object(release, "merged_candidate", return_value=("15", merged, head, False)), \
+                        patch.object(release, "merged_candidate", return_value=("12", "15", merged, head, False)), \
                         patch.object(release, "api", return_value={"object": {"sha": merged}}), \
                         patch.object(release, "retained_manifest", return_value=proof) as retained:
                     if error:
@@ -111,13 +153,13 @@ class SignedTags(unittest.TestCase):
         output = self.root / "output"
         with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
             breaking_proof = json.dumps({"sdk_base": self.commit, "version": "54.0.1", "breaking": True}).encode()
-            with patch.object(release, "merged_candidate", return_value=("15", merged, merged, True)), \
+            with patch.object(release, "merged_candidate", return_value=("12", "15", merged, merged, True)), \
                     patch.object(release, "api", return_value={"object": {"sha": merged}}), \
                     patch.object(release, "retained_manifest", return_value=breaking_proof):
                 with self.assertRaisesRegex(ValueError, "non-breaking"):
                     release.verify(self.args)
             safe_proof = json.dumps({"sdk_base": self.commit, "version": "54.0.1", "breaking": False}).encode()
-            with patch.object(release, "merged_candidate", return_value=("15", merged, merged, True)), \
+            with patch.object(release, "merged_candidate", return_value=("12", "15", merged, merged, True)), \
                     patch.object(release, "api", return_value={"object": {"sha": merged}}), \
                     patch.object(release, "retained_manifest", return_value=safe_proof):
                 release.verify(self.args)
@@ -127,7 +169,7 @@ class SignedTags(unittest.TestCase):
         git(self.sdk, "commit", "--allow-empty", "-qm", "later readme fix")
         git(self.sdk, "push", "-q", str(self.remote), "master")
         later_master = git(self.sdk, "rev-parse", "HEAD")
-        with patch.object(release, "merged_candidate", return_value=("15", self.commit, self.commit, False)), \
+        with patch.object(release, "merged_candidate", return_value=("12", "15", self.commit, self.commit, False)), \
              patch.object(release, "api", return_value={"object": {"sha": later_master}}):
             release.sign(self.args)
         self.assertEqual(git(self.remote, "rev-parse", "v54.0.1^{}"), self.commit)
