@@ -43,7 +43,7 @@ jobs:
           LANGUAGE: ${{ inputs.language }}
         run: |
           [[ "$CONTROL" =~ ^[0-9a-f]{40}$ && "$GITHUB_REF" == refs/heads/master ]]
-          [[ "$LANGUAGE" == node || "$LANGUAGE" == ruby || "$LANGUAGE" == python || "$LANGUAGE" == java ]]
+          [[ "$LANGUAGE" == go || "$LANGUAGE" == node || "$LANGUAGE" == ruby || "$LANGUAGE" == python || "$LANGUAGE" == java ]]
           [[ "$GITHUB_REPOSITORY" == "plaid/plaid-$LANGUAGE" ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

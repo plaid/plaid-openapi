@@ -86,6 +86,37 @@ class CandidateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Java package controls"):
             check_index(self.sdk, policy("java"))
 
+    def test_go_index_allows_generated_files_and_rejects_maintained_edits(self):
+        go_sdk = self.work / "go-sdk"
+        go_sdk.mkdir()
+        git(go_sdk, "init", "-q", "-b", "master")
+        git(go_sdk, "config", "user.name", "test")
+        git(go_sdk, "config", "user.email", "test@example.invalid")
+        (go_sdk / "go.mod").write_text("module github.com/plaid/plaid-go/v51\n\ngo 1.21\n")
+        (go_sdk / "internal").mkdir()
+        (go_sdk / "internal/caller.go").write_text("package internal\n// github.com/plaid/plaid-go/v51/core\n")
+        (go_sdk / "accounts.go").write_text("package plaid\n")
+        (go_sdk / "CHANGELOG.md").write_text("# 51.0.0\n")
+        git(go_sdk, "add", "-A")
+        git(go_sdk, "commit", "-qm", "base")
+
+        (go_sdk / "accounts.go").write_text("package plaid\n// updated\n")
+        (go_sdk / "CHANGELOG.md").write_text("# 51.1.0\n# 51.0.0\n")
+        git(go_sdk, "add", "-A")
+        check_index(go_sdk, policy("go"))
+
+        (go_sdk / "internal/caller.go").write_text("package internal\n// tampered\n")
+        git(go_sdk, "add", "-A")
+        with self.assertRaisesRegex(ValueError, "outside generated files"):
+            check_index(go_sdk, policy("go"))
+        git(go_sdk, "restore", "--source=HEAD", "--staged", "--worktree", "internal/caller.go")
+
+        # Major namespace rewrite of maintained Go file is allowed when go.mod advances by 1
+        (go_sdk / "go.mod").write_text("module github.com/plaid/plaid-go/v52\n\ngo 1.21\n")
+        (go_sdk / "internal/caller.go").write_text("package internal\n// github.com/plaid/plaid-go/v52/core\n")
+        git(go_sdk, "add", "-A")
+        check_index(go_sdk, policy("go"))
+
     def signed_input(self, wrong_run=False, damaged=False):
         head = git(self.sdk, "rev-parse", "HEAD").decode().strip()
         self.package.write_text(json.dumps({"version": "1.1.0", "exports": {}}))
@@ -317,3 +348,34 @@ class BreakingDetectionTests(unittest.TestCase):
         git(self.source, "commit", "-qm", "ruby config edit")
         breaking, _ = self.run_is_breaking(diff_rc=0)
         self.assertTrue(breaking)
+
+    def test_go_settings_change_forces_breaking(self):
+        settings_path = self.source / "pipeline/generation/settings.json"
+        settings_path.parent.mkdir(parents=True)
+        settings_path.write_text(json.dumps({"cli_version": "5.193.2", "go_floor": "1.21.13"}))
+        go_policy = {
+            "group": "go-sdk",
+            "generator": "fernapi/fern-go-sdk",
+            "generator_version": "1.70.3",
+            "generator_digest": "sha256:" + "a" * 64,
+        }
+        go_policy_path = self.source / "pipeline/candidates/go/policy.json"
+        go_policy_path.parent.mkdir(parents=True)
+        go_policy_path.write_text(json.dumps(go_policy))
+        gen_yml = (self.source / "fern/generators.yml").read_text() + (
+            "  go-sdk:\n    generators:\n      - name: fernapi/fern-go-sdk\n        version: 1.70.3\n"
+        )
+        (self.source / "fern/generators.yml").write_text(gen_yml)
+        git(self.source, "add", "-A")
+        git(self.source, "commit", "-qm", "add go settings")
+        prev = git(self.source, "rev-parse", "HEAD").decode().strip()
+        meta = {"cliVersion": "5.193.2", "generatorName": "fernapi/fern-go-sdk", "generatorVersion": "1.70.3"}
+        self.assertFalse(candidate_generate.generation_inputs_changed(
+            self.source, prev, "go", "go-sdk", "5.193.2", go_policy, meta,
+        ))
+        settings_path.write_text(json.dumps({"cli_version": "5.193.2", "go_floor": "1.22.0"}))
+        git(self.source, "add", str(settings_path))
+        git(self.source, "commit", "-qm", "bump go_floor")
+        self.assertTrue(candidate_generate.generation_inputs_changed(
+            self.source, prev, "go", "go-sdk", "5.193.2", go_policy, meta,
+        ))

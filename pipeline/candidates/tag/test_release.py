@@ -24,6 +24,7 @@ class ReviewedHeads(unittest.TestCase):
         self.assertFalse(release.approved([review("APPROVED")], "different"))
 
     def test_tag_conventions(self):
+        self.assertEqual(release.release_tag("go", "51.1.0"), "v51.1.0")
         self.assertEqual(release.release_tag("node", "54.0.1"), "54.0.1")
         self.assertEqual(release.release_tag("ruby", "54.0.1"), "v54.0.1")
         self.assertEqual(release.release_tag("python", "48.1.0"), "48.1.0")

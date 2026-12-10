@@ -15,7 +15,13 @@ from receive.verify_merged import verify_merged
 from tag.circleci import verify_build
 from common import check_index, git, policy, require, source_patch
 
-REPOSITORIES = {"node": "plaid/plaid-node", "ruby": "plaid/plaid-ruby", "python": "plaid/plaid-python", "java": "plaid/plaid-java"}
+REPOSITORIES = {
+    "go": "plaid/plaid-go",
+    "node": "plaid/plaid-node",
+    "ruby": "plaid/plaid-ruby",
+    "python": "plaid/plaid-python",
+    "java": "plaid/plaid-java",
+}
 CI_CONTEXT = "ci/circleci: build"
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 

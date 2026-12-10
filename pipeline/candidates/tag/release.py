@@ -11,12 +11,13 @@ import subprocess
 import tempfile
 
 REPOSITORIES = {
+    "go": "plaid/plaid-go",
     "node": "plaid/plaid-node",
     "ruby": "plaid/plaid-ruby",
     "python": "plaid/plaid-python",
     "java": "plaid/plaid-java",
 }
-TAG_PREFIXES = {"node": "", "ruby": "v", "python": "", "java": "plaid-java-"}
+TAG_PREFIXES = {"go": "v", "node": "", "ruby": "v", "python": "", "java": "plaid-java-"}
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 
 
@@ -121,7 +122,16 @@ def verify(args):
         require(manifest.get("breaking") is False, "Auto-merged candidate must be marked non-breaking")
     version = manifest["version"]
     require(re.fullmatch(VERSION, version) is not None, "Only stable versions can be auto-tagged")
-    if args.language == "node":
+    if args.language == "go":
+        metadata = json.loads(git(args.sdk, "show", commit + ":.fern/metadata.json"))
+        raw_version = metadata.get("sdkVersion", "")
+        require(isinstance(raw_version, str) and raw_version.startswith("v"), "Expected Go SDK version with leading v")
+        packaged_version = raw_version.removeprefix("v")
+        go_mod = git(args.sdk, "show", commit + ":go.mod")
+        mod_majors = re.findall(r"^module github\.com/plaid/plaid-go/v([1-9][0-9]*)$", go_mod, re.MULTILINE)
+        require(len(mod_majors) == 1 and mod_majors[0] == packaged_version.split(".")[0],
+                "Go module major differs from packaged SDK version")
+    elif args.language == "node":
         packaged_version = json.loads(git(args.sdk, "show", commit + ":package.json"))["version"]
     elif args.language == "ruby":
         # Read the gem's literal version without evaluating code from the release.
