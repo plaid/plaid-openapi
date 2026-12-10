@@ -4,9 +4,9 @@ An approved merge to `plaid/plaid-openapi` drives the Go release: generate both 
 
 The spec and Fern configuration live together in this public repository. Each production run uses `GITHUB_SHA` for both inputs. Push, scheduled catch-up and manual production generation run only from the original public repository's `master`; pull-request, fork and repository-dispatch contexts cannot enter that pipeline. Manual runs can choose a reviewed version override, but cannot choose another spec commit or URL.
 
-## Fern-hosted generation
+## Generation mode
 
-The reviewed `generation_mode` setting selects `fern-hosted`. The production
+The reviewed `generation_mode` setting selects `local` (matching Node, Ruby, Python and Java), running the digest-pinned Fern CLI and generator Docker image directly on GitHub Actions with GitHub Sigstore attestation and no `FERN_TOKEN` dependency. The production
 switches still control activation; merging the implementation does not enable it.
 The input fingerprint covers the Go group, shared API inputs and Go pipeline
 controls. Edits confined to other SDK groups or the shared CLI default do not
