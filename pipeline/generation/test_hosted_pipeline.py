@@ -81,7 +81,7 @@ class HostedPipelineTests(unittest.TestCase):
         common.run(["git", "clone", "--quiet", str(self.sdk), str(destination)])
         return common.git(destination, "rev-parse", "HEAD")
 
-    def legacy_generation(self, sdk, source, module, values, work, *, defer_tests=False):
+    def legacy_generation(self, sdk, source, module, values, work, *, defer_tests=False, sdk_version=None):
         self.assertTrue(defer_tests, 'Hosted assembly must not execute SDK tests before sealing')
         self.assertEqual(common.sha256(source.read_bytes()), common.sha256(spec()))
         self.assertEqual(module, (sdk / "go.mod").read_text().splitlines()[0].removeprefix("module "))

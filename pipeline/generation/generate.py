@@ -342,12 +342,14 @@ def generate_new_client(sdk: Path, config: Path, version: str, values: dict, wor
     save_json(work / "wire-test-hardening.json", harden_wire_tests(sdk))
 
 
-def run_legacy(sdk: Path, spec: Path, module: str, values: dict, work: Path, *, defer_tests: bool = False) -> dict:
+def run_legacy(sdk: Path, spec: Path, module: str, values: dict, work: Path, *, defer_tests: bool = False, sdk_version: str | None = None) -> dict:
     adapter = ROOT / "pipeline/legacy/generate.py"
     require(adapter.is_file(), "Portable same-spec legacy generator has not been installed")
     output = work / "legacy-manifest.json"
     arguments = [sys.executable, str(adapter), "--spec", str(spec), "--sdk", str(sdk),
                  "--module", module, "--manifest", str(output)]
+    if sdk_version:
+        arguments.extend(["--sdk-version", sdk_version])
     if defer_tests:
         arguments.append("--defer-tests")
     run(arguments, ROOT, timeout=1800, log=work / "legacy.log")
@@ -444,7 +446,7 @@ def generate_candidate(sdk: Path, data: bytes, version: str, values: dict, work:
     render_config(config, sdk, data, version, values)
     generate_new_client(sdk, config, version, values, work)
     before = protected_state(sdk)
-    legacy = run_legacy(sdk, config / "2020-09-14.yml", module, values, work)
+    legacy = run_legacy(sdk, config / "2020-09-14.yml", module, values, work, sdk_version=version)
     require(protected_state(sdk) == before, "Legacy generator modified protected release/customization files")
     verify_sdk(sdk, values, work)
     return legacy
