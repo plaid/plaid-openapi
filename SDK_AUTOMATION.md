@@ -48,8 +48,9 @@ draft or closed generated PRs are not overwritten or reopened automatically.
    `SDK_PR_APP_BOT_ID` (the App's numeric GitHub bot user ID). Normal runs must not
    require an environment approval. The SDK repo configures the separate merge
    and tag-publishing identities and their controls.
-4. Keep `SDK_PIPELINE_ENABLED` absent/false. Use the explicit `rehearsal` input to
-   generate and validate without signing, opening PRs or creating tags. Generation
+4. Keep `SDK_PIPELINE_ENABLED` absent/false. Manual dispatch defaults to a rehearsal.
+   When there is a reviewed input change to release, dispatch **Generate Go SDK from approved inputs** on protected `master` with `rehearsal=false` and `open_signed_pr=true`.
+   That single run signs the validated candidate and opens its SDK PR using the same App and validation as automatic generation. Scheduled and push generation remain off. The destination repository controls merging and tagging separately. Generation
    and testing get no publishing credentials. Publish only the allowlisted SDK
    artifacts; do not upload work directories, arbitrary logs or environment dumps.
 5. Rehearse real public attestations and PR creation, then automatic merging and

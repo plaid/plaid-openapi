@@ -18,7 +18,7 @@ from attestation import parse_json, validate_manifest, verified_attestation
 from common import (BUNDLE, MANIFEST, PREDICATE, WORKFLOW, PipelineError, canonical,
                     check_sha, clean_env, content, entries, extract_sdk, git,
                     protected_state, public_get, require, run, save_json, sha256)
-from generate import event_request, input_identity, settings
+from generate import event_request, input_identity, production_enabled, settings
 
 
 def validate_pr(value: dict, repository: str, branch: str, base: str, sdk_base: str, bot_id: int) -> str:
@@ -179,8 +179,7 @@ def publish(directory: Path, artifact: Path, manifest: dict, plan: dict, work: P
     expected_schema = 2 if values.get("generation_mode", "local") == "fern-hosted" else 1
     require(manifest["schema_version"] == expected_schema, "Generation provider differs from reviewed configuration")
     require(os.environ.get("GITHUB_REPOSITORY") == values["config_repository"] and
-            os.environ.get("GITHUB_REF") == "refs/heads/master" and
-            os.environ.get("SDK_PIPELINE_ENABLED") == "true", "Production PR publishing is disabled outside trusted public master")
+            os.environ.get("GITHUB_REF") == "refs/heads/master", "Production PR publishing is disabled outside trusted public master")
     require(os.environ.get("GITHUB_SHA") == manifest["config"]["commit"] and
             os.environ.get("GITHUB_RUN_ID") == manifest["generation"]["run_id"], "Artifact is not from this workflow run")
     event = parse_json(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
@@ -191,6 +190,7 @@ def publish(directory: Path, artifact: Path, manifest: dict, plan: dict, work: P
     _, rehearsal = event_request(os.environ["GITHUB_EVENT_NAME"], event, values)
     require(not rehearsal, "Manual rehearsal cannot publish even if artifact outputs are changed")
     require(not plan["rehearsal"], "Rehearsal cannot publish a PR")
+    require(production_enabled(event), "Production PR publishing is disabled")
     token = os.environ.get("SDK_PR_TOKEN", "")
     require(bool(token), "Repo-scoped PR App token is missing")
     bot = os.environ.get("SDK_PR_APP_BOT_ID", "")

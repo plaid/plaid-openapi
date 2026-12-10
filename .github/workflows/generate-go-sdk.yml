@@ -19,6 +19,10 @@ on:
         description: Generate and test only; no attestation or public PR
         type: boolean
         default: true
+      open_signed_pr:
+        description: Sign this candidate and open its SDK PR with automatic generation off (requires rehearsal=false)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,7 +38,7 @@ jobs:
       github.event.repository.private == false && github.event.repository.fork == false &&
       github.ref == 'refs/heads/master' &&
       (vars.SDK_PIPELINE_ENABLED == 'true' ||
-       (github.event_name == 'workflow_dispatch' && inputs.rehearsal))
+       (github.event_name == 'workflow_dispatch' && (inputs.rehearsal || (inputs.open_signed_pr && github.ref_protected))))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -754,7 +758,9 @@ jobs:
       (github.event_name != 'workflow_dispatch' || inputs.rehearsal == false) &&
       github.repository == 'plaid/plaid-openapi' &&
       github.event.repository.private == false && github.event.repository.fork == false &&
-      github.ref == 'refs/heads/master' && vars.SDK_PIPELINE_ENABLED == 'true'
+      github.ref == 'refs/heads/master' &&
+      (vars.SDK_PIPELINE_ENABLED == 'true' ||
+       (github.event_name == 'workflow_dispatch' && inputs.open_signed_pr && github.ref_protected))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -818,7 +824,9 @@ jobs:
       (github.event_name != 'workflow_dispatch' || inputs.rehearsal == false) &&
       github.repository == 'plaid/plaid-openapi' &&
       github.event.repository.private == false && github.event.repository.fork == false &&
-      github.ref == 'refs/heads/master' && vars.SDK_PIPELINE_ENABLED == 'true'
+      github.ref == 'refs/heads/master' &&
+      (vars.SDK_PIPELINE_ENABLED == 'true' ||
+       (github.event_name == 'workflow_dispatch' && inputs.open_signed_pr && github.ref_protected))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: sdk-pr-publishing
@@ -850,7 +858,7 @@ jobs:
           repositories: plaid-go
           permission-contents: write
           permission-pull-requests: write
-      - name: Open the SDK PR for automatic integration
+      - name: Open the verified SDK PR
         env:
           ARTIFACT: ${{ runner.temp }}/generation
           SDK_PIPELINE_ENABLED: ${{ vars.SDK_PIPELINE_ENABLED }}

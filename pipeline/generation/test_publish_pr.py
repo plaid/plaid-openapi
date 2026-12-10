@@ -40,6 +40,27 @@ class PublisherTests(unittest.TestCase):
     def publish(self):
         return publish_pr.publish(self.artifact, self.repo, self.manifest, self.plan, self.root)
 
+    def test_explicit_signed_dispatch_uses_existing_verified_pr_with_automatic_mode_disabled(self):
+        event = Path(self.env["GITHUB_EVENT_PATH"])
+        payload = json.loads(event.read_text())
+        payload["inputs"] = {"rehearsal": "false", "open_signed_pr": "true"}
+        event.write_text(json.dumps(payload))
+        env = dict(self.env, SDK_PIPELINE_ENABLED="false", GITHUB_REF_PROTECTED="true",
+                   GITHUB_WORKFLOW_REF="plaid/plaid-openapi/.github/workflows/generate-go-sdk.yml@refs/heads/master",
+                   GITHUB_WORKFLOW_SHA=self.env["GITHUB_SHA"])
+        with patch.dict(os.environ, env, clear=True), patch.object(publish_pr, "pending_pr", return_value=self.ready), \
+             patch.object(publish_pr, "public_get", return_value=self.ref), patch.object(publish_pr, "recover_pushed_branch") as verify, \
+             patch.object(publish_pr, "open_pr") as create:
+            self.assertEqual(self.publish(), self.ready["html_url"])
+            verify.assert_called_once()
+            create.assert_not_called()
+        for overrides in ({"GITHUB_EVENT_NAME": "push"}, {"GITHUB_EVENT_NAME": "schedule"}, {"GITHUB_REF_PROTECTED": "false"},
+                          {"GITHUB_WORKFLOW_SHA": "0" * 40}, {"GITHUB_WORKFLOW_REF": "another.yml@refs/heads/master"}):
+            with self.subTest(overrides=overrides), patch.dict(os.environ, env | overrides, clear=True), \
+                 patch.object(publish_pr, "pending_pr") as pending, self.assertRaises(common.PipelineError):
+                self.publish()
+            pending.assert_not_called()
+
     def test_hosted_configuration_rejects_local_evidence_before_github_access(self):
         self.values["generation_mode"] = "fern-hosted"
         with patch.dict(os.environ, self.env), patch.object(publish_pr, "pending_pr") as pending, \
