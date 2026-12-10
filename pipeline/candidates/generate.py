@@ -34,6 +34,72 @@ def published_version(language):
     raise ValueError(f"Unknown SDK: {language}")
 
 
+def generation_inputs_changed(source_dir, prev_commit, language, group, cli_version, rules, sdk_metadata):
+    """Return True if generator, CLI, overlay, or language config changed since prev_commit.
+
+    fern diff only compares 2020-09-14.yml, so non-spec generation input changes must
+    force human review (breaking=True) rather than auto-merging.
+    """
+    if sdk_metadata.get("cliVersion") != cli_version:
+        return True
+    if sdk_metadata.get("generatorName") != rules["generator"]:
+        return True
+    if sdk_metadata.get("generatorVersion") != rules["generator_version"]:
+        return True
+
+    for rel_path in ("fern/fern.config.json", "fern/openapi-overlay.yml"):
+        prev_bytes = git(source_dir, "show", f"{prev_commit}:{rel_path}")
+        if prev_bytes != (source_dir / rel_path).read_bytes():
+            return True
+
+    prev_gen = yaml.safe_load(git(source_dir, "show", f"{prev_commit}:fern/generators.yml").decode("utf-8"))
+    curr_gen = yaml.safe_load((source_dir / "fern/generators.yml").read_text(encoding="utf-8"))
+    for key in ("auth-schemes", "api", "replay"):
+        if prev_gen.get(key) != curr_gen.get(key):
+            return True
+    if prev_gen.get("groups", {}).get(group) != curr_gen.get("groups", {}).get(group):
+        return True
+
+    policy_rel = f"pipeline/candidates/{language}/policy.json"
+    prev_policy_res = subprocess.run(
+        ["git", "-C", str(source_dir), "show", f"{prev_commit}:{policy_rel}"],
+        capture_output=True, text=True,
+    )
+    if prev_policy_res.returncode != 0:
+        # Previous release predated this pipeline; generatorName/Version/CLI were checked
+        # against .fern/metadata.json above.
+        return False
+    return json.loads(prev_policy_res.stdout) != rules
+
+
+def is_breaking_candidate(source_dir, work, language, group, base_version, next_version,
+                          prev_source_commit, cli_version, rules, sdk_metadata, cli_env):
+    if int(next_version.split(".")[0]) != int(base_version.split(".")[0]) or len(prev_source_commit) != 40:
+        return True
+    try:
+        if generation_inputs_changed(source_dir, prev_source_commit, language, group, cli_version, rules, sdk_metadata):
+            print(f"Generation inputs changed since {prev_source_commit[:8]}; marking candidate as breaking")
+            return True
+        prev_spec = git(source_dir, "show", f"{prev_source_commit}:2020-09-14.yml")
+        head_ir = work / "head-ir.json"
+        base_ir = work / "base-ir.json"
+        subprocess.run(["node", str(work / "fern-cli.cjs"), "ir", str(head_ir)], cwd=work, check=True, env=cli_env)
+        head_spec = (work / "2020-09-14.yml").read_bytes()
+        try:
+            (work / "2020-09-14.yml").write_bytes(prev_spec)
+            subprocess.run(["node", str(work / "fern-cli.cjs"), "ir", str(base_ir)], cwd=work, check=True, env=cli_env)
+        finally:
+            (work / "2020-09-14.yml").write_bytes(head_spec)
+        diff_res = subprocess.run(["node", str(work / "fern-cli.cjs"), "diff", "--from", str(base_ir), "--to", str(head_ir)],
+                                  cwd=work, env=cli_env, capture_output=True, text=True)
+        breaking = diff_res.returncode != 0
+        print(f"fern diff against {prev_source_commit[:8]}: breaking={breaking} (exit={diff_res.returncode})")
+        return breaking
+    except (subprocess.CalledProcessError, KeyError, ValueError) as exc:
+        print(f"Could not verify non-breaking diff against {prev_source_commit[:8]} ({exc}); marking candidate as breaking")
+        return True
+
+
 def main():
     language, next_version = sys.argv[1:3]
     rules = policy(language)
@@ -121,28 +187,10 @@ install_cli(Path(sys.argv[1]), {"cli_version": sys.argv[2], "cli_sha256":
         # Detect breaking API changes against the SDK's previous OpenAPI commit using fern diff.
         # Non-breaking minor candidates are eligible for auto-merge; breaking or major candidates
         # open as drafts for human review.
-        breaking = True
-        base_major = int(base_version.split(".")[0])
-        next_major = int(next_version.split(".")[0])
-        if next_major == base_major and len(prev_source_commit) == 40:
-            try:
-                prev_spec = git(SOURCE_DIR, "show", f"{prev_source_commit}:2020-09-14.yml")
-                head_ir = work / "head-ir.json"
-                base_ir = work / "base-ir.json"
-                subprocess.run(["node", str(work / "fern-cli.cjs"), "ir", str(head_ir)], cwd=work, check=True, env=cli_env)
-                head_spec = (work / "2020-09-14.yml").read_bytes()
-                try:
-                    (work / "2020-09-14.yml").write_bytes(prev_spec)
-                    subprocess.run(["node", str(work / "fern-cli.cjs"), "ir", str(base_ir)], cwd=work, check=True, env=cli_env)
-                finally:
-                    (work / "2020-09-14.yml").write_bytes(head_spec)
-                diff_res = subprocess.run(["node", str(work / "fern-cli.cjs"), "diff", "--from", str(base_ir), "--to", str(head_ir)],
-                                          cwd=work, env=cli_env, capture_output=True, text=True)
-                breaking = diff_res.returncode != 0
-                print(f"fern diff against {prev_source_commit[:8]}: breaking={breaking} (exit={diff_res.returncode})")
-            except subprocess.CalledProcessError as exc:
-                print(f"Could not run fern diff against {prev_source_commit[:8]} ({exc}); marking candidate as breaking")
-                breaking = True
+        breaking = is_breaking_candidate(
+            SOURCE_DIR, work, language, group, base_version, next_version,
+            prev_source_commit, cli, rules, sdk_metadata, cli_env,
+        )
         fern_cmd = ["node", str(work / "fern-cli.cjs"), "generate", "--group", group, "--local", "--no-prompt",
                     "--force", "--version", next_version]
         subprocess.run(fern_cmd, cwd=work, check=True, env=cli_env)

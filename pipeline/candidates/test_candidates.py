@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from common import check_index, git, policy, sha256, source_patch
+import generate as candidate_generate
 from receive import evidence
 from receive.verify_merged import verify_merged
 from node.exports import targets, update_exports
@@ -192,3 +193,127 @@ class CandidateTests(unittest.TestCase):
         merged = git(self.sdk, "rev-parse", "HEAD").decode().strip()
         with self.assertRaisesRegex(ValueError, "Unexpected path"):
             verify_merged("node", 5, self.sdk, merged, self.work / "extra")
+
+
+class BreakingDetectionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        self.source = self.work / "source"
+        self.source.mkdir()
+        git(self.source, "init", "-q", "-b", "master")
+        git(self.source, "config", "user.name", "test")
+        git(self.source, "config", "user.email", "test@example.invalid")
+
+        (self.source / "2020-09-14.yml").write_text("openapi: 3.0.0\ninfo:\n  version: 1.0.0\n")
+        (self.source / "fern").mkdir()
+        (self.source / "fern/fern.config.json").write_text(json.dumps({"organization": "plaid", "version": "5.134.0"}))
+        (self.source / "fern/openapi-overlay.yml").write_text("overlay: 1.0.0\nactions: []\n")
+        (self.source / "fern/generators.yml").write_text(
+            "api:\n  specs:\n    - openapi: ../2020-09-14.yml\n"
+            "groups:\n"
+            "  ruby-sdk:\n"
+            "    generators:\n"
+            "      - name: fernapi/fern-ruby-sdk\n"
+            "        version: 1.45.3\n"
+            "        config:\n"
+            "          maxRetries: 0\n"
+            "  ts-sdk:\n"
+            "    generators:\n"
+            "      - name: fernapi/fern-typescript-node-sdk\n"
+            "        version: 3.104.5\n"
+        )
+        self.rules = {
+            "group": "ruby-sdk",
+            "generator": "fernapi/fern-ruby-sdk",
+            "generator_version": "1.45.3",
+            "generator_digest": "sha256:" + "a" * 64,
+        }
+        policy_path = self.source / "pipeline/candidates/ruby/policy.json"
+        policy_path.parent.mkdir(parents=True)
+        policy_path.write_text(json.dumps(self.rules))
+        git(self.source, "add", "-A")
+        git(self.source, "commit", "-qm", "initial")
+        self.prev_commit = git(self.source, "rev-parse", "HEAD").decode().strip()
+
+        self.sdk_metadata = {
+            "cliVersion": "5.134.0",
+            "generatorName": "fernapi/fern-ruby-sdk",
+            "generatorVersion": "1.45.3",
+            "originGitCommit": self.prev_commit,
+        }
+        self.gen_work = self.work / "gen"
+        self.gen_work.mkdir()
+        (self.gen_work / "2020-09-14.yml").write_text("openapi: 3.0.0\ninfo:\n  version: 1.0.1\n")
+
+    def run_is_breaking(self, *, base_version="54.0.0", next_version="54.1.0", diff_rc=0, rules=None, cli="5.134.0"):
+        calls = []
+        real_run = subprocess.run
+
+        def fake_run(cmd, *args, **kwargs):
+            calls.append(cmd)
+            if len(cmd) >= 3 and cmd[2] == "diff":
+                return subprocess.CompletedProcess(cmd, diff_rc, "", "")
+            if len(cmd) >= 3 and cmd[2] == "ir":
+                Path(cmd[3]).write_text("{}")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return real_run(cmd, *args, **kwargs)
+
+        with patch.object(candidate_generate.subprocess, "run", side_effect=fake_run):
+            result = candidate_generate.is_breaking_candidate(
+                self.source, self.gen_work, "ruby", "ruby-sdk", base_version, next_version,
+                self.prev_commit, cli, rules or self.rules, self.sdk_metadata, {},
+            )
+        return result, calls
+
+    def test_spec_only_non_breaking_change_returns_false(self):
+        (self.source / "2020-09-14.yml").write_text("openapi: 3.0.0\ninfo:\n  version: 1.0.1\n")
+        git(self.source, "add", "2020-09-14.yml")
+        git(self.source, "commit", "-qm", "spec update")
+        breaking, calls = self.run_is_breaking(diff_rc=0)
+        self.assertFalse(breaking)
+        self.assertTrue(any(len(c) >= 3 and c[2] == "diff" for c in calls))
+
+    def test_fern_diff_nonzero_marks_breaking(self):
+        breaking, _ = self.run_is_breaking(diff_rc=1)
+        self.assertTrue(breaking)
+
+    def test_other_language_group_change_does_not_force_breaking(self):
+        text = (self.source / "fern/generators.yml").read_text().replace("3.104.5", "3.105.0")
+        (self.source / "fern/generators.yml").write_text(text)
+        git(self.source, "add", "fern/generators.yml")
+        git(self.source, "commit", "-qm", "bump node generator only")
+        breaking, _ = self.run_is_breaking(diff_rc=0)
+        self.assertFalse(breaking)
+
+    def test_overlay_change_forces_breaking_without_running_fern_diff(self):
+        (self.source / "fern/openapi-overlay.yml").write_text("overlay: 1.0.0\nactions: [changed]\n")
+        git(self.source, "add", "fern/openapi-overlay.yml")
+        git(self.source, "commit", "-qm", "overlay edit")
+        breaking, calls = self.run_is_breaking(diff_rc=0)
+        self.assertTrue(breaking)
+        self.assertFalse(any(len(c) >= 3 and c[2] == "diff" for c in calls))
+
+    def test_cli_version_change_forces_breaking(self):
+        (self.source / "fern/fern.config.json").write_text(json.dumps({"organization": "plaid", "version": "5.135.0"}))
+        git(self.source, "add", "fern/fern.config.json")
+        git(self.source, "commit", "-qm", "cli bump")
+        breaking, _ = self.run_is_breaking(diff_rc=0, cli="5.135.0")
+        self.assertTrue(breaking)
+
+    def test_generator_digest_change_in_policy_forces_breaking(self):
+        updated = dict(self.rules, generator_digest="sha256:" + "b" * 64)
+        (self.source / "pipeline/candidates/ruby/policy.json").write_text(json.dumps(updated))
+        git(self.source, "add", "pipeline/candidates/ruby/policy.json")
+        git(self.source, "commit", "-qm", "digest bump")
+        breaking, _ = self.run_is_breaking(diff_rc=0, rules=updated)
+        self.assertTrue(breaking)
+
+    def test_language_generator_config_change_forces_breaking(self):
+        text = (self.source / "fern/generators.yml").read_text().replace("maxRetries: 0", "maxRetries: 2")
+        (self.source / "fern/generators.yml").write_text(text)
+        git(self.source, "add", "fern/generators.yml")
+        git(self.source, "commit", "-qm", "ruby config edit")
+        breaking, _ = self.run_is_breaking(diff_rc=0)
+        self.assertTrue(breaking)
