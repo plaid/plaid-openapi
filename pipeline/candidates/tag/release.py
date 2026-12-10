@@ -61,6 +61,20 @@ def merged_candidate(language, pr_number):
     repo = REPOSITORIES[language]
     require(os.environ["GITHUB_REPOSITORY"] == repo and os.environ["GITHUB_REF"] == "refs/heads/master",
             "Release verification requires the destination repository's master branch")
+    if not pr_number:
+        push_sha = oid(os.environ.get("GITHUB_SHA", ""))
+        associated = api(f"repos/{repo}/commits/{push_sha}/pulls?per_page=100", pages=True)
+        matches = [
+            p for p in associated
+            if p.get("merged_at")
+            and p.get("merge_commit_sha") == push_sha
+            and p.get("base", {}).get("repo", {}).get("full_name") == repo
+            and p.get("base", {}).get("ref") == "master"
+            and p.get("head", {}).get("repo", {}).get("full_name") == repo
+            and re.fullmatch(rf"sdk-candidate/{language}/([1-9][0-9]*)", p.get("head", {}).get("ref", ""))
+        ]
+        require(len(matches) == 1, f"Expected one merged {language} candidate PR for commit {push_sha}")
+        pr_number = str(matches[0]["number"])
     require(re.fullmatch(r"[1-9][0-9]*", pr_number) is not None, "Expected a pull request number")
     pr = api(f"repos/{repo}/pulls/{pr_number}")
     require(pr["merged"] and pr["base"]["repo"]["full_name"] == repo and pr["base"]["ref"] == "master"
@@ -93,7 +107,7 @@ def merged_candidate(language, pr_number):
     statuses = api(f"repos/{repo}/commits/{head}/statuses?per_page=100", pages=True)
     status = next((s for s in statuses if s["context"] == "ci/circleci: build"), None)
     require(status and status["state"] == "success", "Expected the required passing CircleCI status on the approved head")
-    return source_run[1], commit, head, auto_merged
+    return pr_number, source_run[1], commit, head, auto_merged
 
 
 def retained_manifest(sdk, language, source_run, commit):
@@ -106,7 +120,7 @@ def retained_manifest(sdk, language, source_run, commit):
 
 
 def verify(args):
-    source_run, commit, head, auto_merged = merged_candidate(args.language, args.pr)
+    pr_number, source_run, commit, head, auto_merged = merged_candidate(args.language, args.pr)
     remote = "https://github.com/" + REPOSITORIES[args.language] + ".git"
     master = oid(api(f"repos/{REPOSITORIES[args.language]}/git/ref/heads/master")["object"]["sha"])
     git(args.sdk, "fetch", "--no-tags", remote, master, commit, head)
@@ -153,12 +167,12 @@ def verify(args):
     else:
         raise ValueError(f"Unknown SDK language: {args.language}")
     require(version == packaged_version, "Packaged SDK version differs from the signed candidate version")
-    outputs = dict(commit=commit, head=head, tree=tree, version=version, source_run=source_run,
+    outputs = dict(pr=pr_number, commit=commit, head=head, tree=tree, version=version, source_run=source_run,
                    manifest=hashlib.sha256(manifest_bytes).hexdigest())
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as target:
         for key, value in outputs.items():
             print(f"{key}={value}", file=target)
-    print(f"Verified {args.language} {version} at merged commit {commit}, source run {source_run}")
+    print(f"Verified {args.language} {version} (PR #{pr_number}) at merged commit {commit}, source run {source_run}")
 
 
 def release_tag(language, version):
@@ -171,7 +185,7 @@ def sign(args):
     expected_publisher = os.environ["SDK_RELEASE_APP_SLUG"]
     require(expected_publisher and os.environ["ACTUAL_RELEASE_APP_SLUG"] == expected_publisher
             and expected_publisher != os.environ["SDK_CANDIDATE_APP_SLUG"], "Expected the dedicated publisher App")
-    source_run, commit, head, _ = merged_candidate(args.language, args.pr)
+    _, source_run, commit, head, _ = merged_candidate(args.language, args.pr)
     require(commit == oid(args.commit) and head == oid(args.head) and source_run == args.source_run, "Verified candidate changed")
     require(re.fullmatch(r"[0-9a-f]{64}", args.manifest), "Expected the verified manifest digest")
     repo = REPOSITORIES[args.language]
@@ -228,7 +242,7 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=("verify", "sign"))
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--language", choices=list(REPOSITORIES), required=True)
-    parser.add_argument("--pr", required=True)
+    parser.add_argument("--pr", default="")
     for arg in ("commit", "head", "tree", "version", "manifest", "source-run"):
         parser.add_argument("--" + arg)
     options = parser.parse_args()
