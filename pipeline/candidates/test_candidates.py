@@ -379,3 +379,163 @@ class BreakingDetectionTests(unittest.TestCase):
         self.assertTrue(candidate_generate.generation_inputs_changed(
             self.source, prev, "go", "go-sdk", "5.193.2", go_policy, meta,
         ))
+
+    def _enum_ir(self, values, *, name="WebhookCode", type_id="type_sandbox:WebhookCode",
+                 default=None, availability=None, forward_compatible=None, value_availability=None):
+        return {
+            "types": {
+                type_id: {
+                    "name": {"name": name, "typeId": type_id},
+                    "availability": availability,
+                    "shape": {
+                        "_type": "enum",
+                        "default": default,
+                        "forwardCompatible": forward_compatible,
+                        "values": [{"name": v, "availability": value_availability, "docs": None} for v in values],
+                    },
+                }
+            }
+        }
+
+    def test_additive_enum_only_is_non_breaking(self):
+        base_ir = self.work / "base.json"
+        head_ir = self.work / "head.json"
+        base_ir.write_text(json.dumps(self._enum_ir(["A", "B"])))
+        head_ir.write_text(json.dumps(self._enum_ir(["A", "B", "C"])))
+        output = (
+            'Type "type_sandbox:WebhookCode" has an incompatible change.\n'
+            '╭──────────────────────────────────╮\n'
+            '│        Upgrades available        │\n'
+            '╰──────────────────────────────────╯\n'
+        )
+        self.assertTrue(candidate_generate.fern_diff_only_additive_enums(output, base_ir, head_ir))
+
+    def test_removed_or_renamed_enum_value_remains_breaking(self):
+        base_ir = self.work / "base.json"
+        head_ir = self.work / "head.json"
+        base_ir.write_text(json.dumps(self._enum_ir(["A", "B"])))
+        head_ir.write_text(json.dumps(self._enum_ir(["A", "C", "D"])))
+        output = 'Type "type_sandbox:WebhookCode" has an incompatible change.\n'
+        self.assertFalse(candidate_generate.fern_diff_only_additive_enums(output, base_ir, head_ir))
+
+    def test_non_enum_or_mixed_fern_diff_errors_remain_breaking(self):
+        base_ir = self.work / "base.json"
+        head_ir = self.work / "head.json"
+        base_ir.write_text(json.dumps(self._enum_ir(["A", "B"])))
+        head_ir.write_text(json.dumps(self._enum_ir(["A", "B", "C"])))
+        mixed = (
+            'Type "type_sandbox:WebhookCode" has an incompatible change.\n'
+            'Object property "foo" was removed.\n'
+        )
+        self.assertFalse(candidate_generate.fern_diff_only_additive_enums(mixed, base_ir, head_ir))
+        self.assertFalse(candidate_generate.fern_diff_only_additive_enums("", base_ir, head_ir))
+        # Non-enum shape fails closed even if message matches
+        non_enum = {"types": {"type_sandbox:WebhookCode": {"name": {"name": "WebhookCode"}, "shape": {"_type": "object"}}}}
+        base_ir.write_text(json.dumps(non_enum))
+        head_ir.write_text(json.dumps(non_enum))
+        self.assertFalse(candidate_generate.fern_diff_only_additive_enums(
+            'Type "type_sandbox:WebhookCode" has an incompatible change.\n', base_ir, head_ir
+        ))
+
+    def test_dict_shaped_enum_names_and_wire_value_collisions(self):
+        base_ir = self.work / "base.json"
+        head_ir = self.work / "head.json"
+        a = {"wireValue": "not-started", "name": "NotStarted"}
+        b = {"wireValue": "in-progress", "name": "InProgress"}
+        c = {"wireValue": "completed", "name": "Completed"}
+        base_ir.write_text(json.dumps(self._enum_ir([a, b])))
+        head_ir.write_text(json.dumps(self._enum_ir([a, b, c])))
+        err = 'Type "type_sandbox:WebhookCode" has an incompatible change.\n'
+        self.assertTrue(candidate_generate.fern_diff_only_additive_enums(err, base_ir, head_ir))
+
+        # Renaming name while keeping wireValue fails closed
+        b_renamed = {"wireValue": "in-progress", "name": "Running"}
+        head_ir.write_text(json.dumps(self._enum_ir([a, b_renamed, c])))
+        self.assertFalse(candidate_generate.fern_diff_only_additive_enums(err, base_ir, head_ir))
+
+        # Duplicate wireValue with distinct name fails closed
+        dup_wire = {"wireValue": "not-started", "name": "NotStartedAlias"}
+        head_ir.write_text(json.dumps(self._enum_ir([a, b, dup_wire])))
+        self.assertFalse(candidate_generate.fern_diff_only_additive_enums(err, base_ir, head_ir))
+
+    def test_ansi_upgrade_box_passes_and_unclosed_or_non_upgrade_box_fails_closed(self):
+        base_ir = self.work / "base.json"
+        head_ir = self.work / "head.json"
+        base_ir.write_text(json.dumps(self._enum_ir(["A", "B"])))
+        head_ir.write_text(json.dumps(self._enum_ir(["A", "B", "C"])))
+
+        ansi_box = (
+            'Type "type_sandbox:WebhookCode" has an incompatible change.\n'
+            '\x1b[33m                      ╭──────────────────────────────────╮\x1b[39m\n'
+            '\x1b[33m                      │        Upgrades available        │\x1b[39m\n'
+            '\x1b[33m                      ╰──────────────────────────────────╯\x1b[39m\n'
+        )
+        self.assertTrue(candidate_generate.fern_diff_only_additive_enums(ansi_box, base_ir, head_ir))
+
+        unclosed = (
+            'Type "type_sandbox:WebhookCode" has an incompatible change.\n'
+            '╭──────────────────────────────────╮\n'
+            '│        Upgrades available        │\n'
+            'Endpoint "foo" was removed.\n'
+        )
+        self.assertFalse(candidate_generate.fern_diff_only_additive_enums(unclosed, base_ir, head_ir))
+
+        non_upgrade_box = (
+            'Type "type_sandbox:WebhookCode" has an incompatible change.\n'
+            '╭──────────────────────────────────╮\n'
+            '│   Some other CLI error message   │\n'
+            '╰──────────────────────────────────╯\n'
+        )
+        self.assertFalse(candidate_generate.fern_diff_only_additive_enums(non_upgrade_box, base_ir, head_ir))
+
+    def test_enum_metadata_mutations_fail_closed(self):
+        base_ir = self.work / "base.json"
+        head_ir = self.work / "head.json"
+        err = 'Type "type_sandbox:WebhookCode" has an incompatible change.\n'
+        base_ir.write_text(json.dumps(self._enum_ir(["A", "B"], default="A", forward_compatible=False)))
+
+        for kwargs in (
+            {"default": "B", "forward_compatible": False},
+            {"default": "A", "forward_compatible": True},
+            {"default": "A", "forward_compatible": False, "availability": {"status": "DEPRECATED"}},
+            {"default": "A", "forward_compatible": False, "name": "OtherWebhookCode"},
+            {"default": "A", "forward_compatible": False, "value_availability": {"status": "DEPRECATED"}},
+        ):
+            head_ir.write_text(json.dumps(self._enum_ir(["A", "B", "C"], **kwargs)))
+            self.assertFalse(candidate_generate.fern_diff_only_additive_enums(err, base_ir, head_ir))
+
+    def test_multiple_enums_and_non_one_exit_code(self):
+        base_ir = self.work / "base.json"
+        head_ir = self.work / "head.json"
+        b1 = self._enum_ir(["A"], type_id="type_a:One", name="One")["types"]
+        b2 = self._enum_ir(["X"], type_id="type_b:Two", name="Two")["types"]
+        h1 = self._enum_ir(["A", "B"], type_id="type_a:One", name="One")["types"]
+        h2 = self._enum_ir(["X", "Y"], type_id="type_b:Two", name="Two")["types"]
+        base_ir.write_text(json.dumps({"types": {**b1, **b2}}))
+        head_ir.write_text(json.dumps({"types": {**h1, **h2}}))
+        both = (
+            'Type "type_a:One" has an incompatible change.\n'
+            'Type "type_b:Two" has an incompatible change.\n'
+        )
+        self.assertTrue(candidate_generate.fern_diff_only_additive_enums(both, base_ir, head_ir))
+
+        h2_removed = self._enum_ir(["Y", "Z"], type_id="type_b:Two", name="Two")["types"]
+        head_ir.write_text(json.dumps({"types": {**h1, **h2_removed}}))
+        self.assertFalse(candidate_generate.fern_diff_only_additive_enums(both, base_ir, head_ir))
+
+        # Non-1 exit code (e.g. crash/OOM 137) never waives breaking even with additive-enum stderr
+        real_run = subprocess.run
+        def fake_crash(cmd, *args, **kwargs):
+            if len(cmd) >= 3 and cmd[2] == "diff":
+                return subprocess.CompletedProcess(cmd, 137, "", 'Type "type_sandbox:WebhookCode" has an incompatible change.\n')
+            if len(cmd) >= 3 and cmd[2] == "ir":
+                ir = self._enum_ir(["A", "B"] if "base-ir" in cmd[3] else ["A", "B", "C"])
+                Path(cmd[3]).write_text(json.dumps(ir))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return real_run(cmd, *args, **kwargs)
+
+        with patch.object(candidate_generate.subprocess, "run", side_effect=fake_crash):
+            self.assertTrue(candidate_generate.is_breaking_candidate(
+                self.source, self.gen_work, "ruby", "ruby-sdk", "54.0.0", "54.1.0",
+                self.prev_commit, "5.134.0", self.rules, self.sdk_metadata, {},
+            ))

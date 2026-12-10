@@ -100,6 +100,129 @@ def generation_inputs_changed(source_dir, prev_commit, language, group, cli_vers
     return False
 
 
+_TYPE_INCOMPATIBLE_RE = re.compile(r'^Type "([^"]+)" has an incompatible change\.$')
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _enum_wire_value(name):
+    if isinstance(name, str):
+        return name
+    if isinstance(name, dict) and isinstance(name.get("wireValue"), str):
+        return name["wireValue"]
+    return None
+
+
+def _is_strictly_additive_enum(base_type, head_type):
+    """Return True iff head_type only adds new enum values without altering existing ones."""
+    if not isinstance(base_type, dict) or not isinstance(head_type, dict):
+        return False
+    base_shape = base_type.get("shape")
+    head_shape = head_type.get("shape")
+    if not isinstance(base_shape, dict) or not isinstance(head_shape, dict):
+        return False
+    if base_shape.get("_type") != "enum" or head_shape.get("_type") != "enum":
+        return False
+    if base_type.get("name") != head_type.get("name"):
+        return False
+    if base_type.get("availability") != head_type.get("availability"):
+        return False
+    if base_shape.get("default") != head_shape.get("default"):
+        return False
+    if base_shape.get("forwardCompatible") != head_shape.get("forwardCompatible"):
+        return False
+    base_values = base_shape.get("values")
+    head_values = head_shape.get("values")
+    if not isinstance(base_values, list) or not isinstance(head_values, list):
+        return False
+    if len(head_values) <= len(base_values):
+        return False
+    # Match Fern IR enum entries by their canonical name/wireValue representation.
+    def key(entry):
+        if not isinstance(entry, dict):
+            return None
+        name = entry.get("name")
+        return json.dumps(name, sort_keys=True) if name is not None else None
+
+    head_by_key = {}
+    head_wire_values = set()
+    for entry in head_values:
+        k = key(entry)
+        wire = _enum_wire_value(entry.get("name")) if isinstance(entry, dict) else None
+        if k is None or wire is None or k in head_by_key or wire in head_wire_values:
+            return False
+        head_by_key[k] = entry
+        head_wire_values.add(wire)
+
+    base_wire_values = set()
+    for entry in base_values:
+        k = key(entry)
+        wire = _enum_wire_value(entry.get("name")) if isinstance(entry, dict) else None
+        if k is None or wire is None or wire in base_wire_values or k not in head_by_key:
+            return False
+        base_wire_values.add(wire)
+        if entry.get("availability") != head_by_key[k].get("availability"):
+            return False
+    return True
+
+
+def _strip_fern_cli_upgrade_box(output):
+    """Remove Fern CLI's boxen 'Upgrades available' notice; return None on malformed boxes."""
+    lines = []
+    in_box = False
+    box_lines = []
+    for raw in output.splitlines():
+        stripped = _ANSI_RE.sub("", raw).strip()
+        if not stripped:
+            if in_box:
+                return None
+            continue
+        if stripped.startswith("╭") and stripped.endswith("╮"):
+            if in_box:
+                return None
+            in_box = True
+            box_lines = []
+            continue
+        if in_box:
+            if stripped.startswith("╰") and stripped.endswith("╯"):
+                if not any("Upgrades available" in line for line in box_lines):
+                    return None
+                in_box = False
+                box_lines = []
+                continue
+            if not (stripped.startswith("│") and stripped.endswith("│")):
+                return None
+            box_lines.append(stripped)
+            continue
+        lines.append(stripped)
+    if in_box:
+        return None
+    return lines
+
+
+def fern_diff_only_additive_enums(diff_output, base_ir_path, head_ir_path):
+    """Fail-closed check: return True only if every fern diff error is a strictly additive enum."""
+    lines = _strip_fern_cli_upgrade_box(diff_output)
+    if not lines:
+        return False
+    type_ids = []
+    for line in lines:
+        match = _TYPE_INCOMPATIBLE_RE.fullmatch(line)
+        if not match:
+            return False
+        type_ids.append(match.group(1))
+    try:
+        base_types = json.loads(Path(base_ir_path).read_text(encoding="utf-8")).get("types")
+        head_types = json.loads(Path(head_ir_path).read_text(encoding="utf-8")).get("types")
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(base_types, dict) or not isinstance(head_types, dict):
+        return False
+    return all(
+        tid in base_types and tid in head_types and _is_strictly_additive_enum(base_types[tid], head_types[tid])
+        for tid in type_ids
+    )
+
+
 def is_breaking_candidate(source_dir, work, language, group, base_version, next_version,
                           prev_source_commit, cli_version, rules, sdk_metadata, cli_env):
     if int(next_version.split(".")[0]) != int(base_version.split(".")[0]) or len(prev_source_commit) != 40:
@@ -120,10 +243,18 @@ def is_breaking_candidate(source_dir, work, language, group, base_version, next_
             (work / "2020-09-14.yml").write_bytes(head_spec)
         diff_res = subprocess.run(["node", str(work / "fern-cli.cjs"), "diff", "--from", str(base_ir), "--to", str(head_ir)],
                                   cwd=work, env=cli_env, capture_output=True, text=True)
-        breaking = diff_res.returncode != 0
+        if diff_res.returncode == 0:
+            breaking = False
+        elif (diff_res.returncode == 1
+              and not (diff_res.stdout or "").strip()
+              and fern_diff_only_additive_enums(diff_res.stderr or "", base_ir, head_ir)):
+            print(f"fern diff against {prev_source_commit[:8]}: only additive enum values detected; treating as non-breaking")
+            breaking = False
+        else:
+            breaking = True
         print(f"fern diff against {prev_source_commit[:8]}: breaking={breaking} (exit={diff_res.returncode})")
         return breaking
-    except (subprocess.CalledProcessError, KeyError, ValueError) as exc:
+    except (subprocess.CalledProcessError, KeyError, OSError, ValueError) as exc:
         print(f"Could not verify non-breaking diff against {prev_source_commit[:8]} ({exc}); marking candidate as breaking")
         return True
 
