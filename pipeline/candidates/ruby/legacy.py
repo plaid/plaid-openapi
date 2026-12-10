@@ -11,10 +11,7 @@ USER_AGENT = re.compile(r'"Plaid Ruby v[^"]*"')
 
 def assemble(generated, sdk, version=None):
     target = sdk / "lib/plaid"
-    existing = (target / "legacy/version.rb").read_text()
-    banner, separator, _ = existing.partition("\n\n")
-    if not separator or not banner.startswith("# rubocop:disable all\n# Code generated "):
-        raise ValueError("Expected the released legacy library and its generated-file banner")
+    banner = "# rubocop:disable all\n# Code generated for the legacy SDK. DO NOT EDIT."
     entry = generated / "lib/plaid.rb"
     library = generated / "lib/plaid"
     required = (entry, library / "api_client.rb", library / "api/plaid_api.rb",
