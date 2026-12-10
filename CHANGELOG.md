@@ -1,3 +1,7 @@
+### 2020-09-14_1.822.3
+
+- Add `PENDING_EXPIRATION` to the webhooks `/sandbox/item/fire_webhook` can fire.
+
 ### 2020-09-14_1.822.2
 
 - Give `network` in `/transfer/ledger/withdraw` its own description: withdrawals accept `ach` or `same-day-ach`, with limits of $10,000,000 per Standard ACH withdrawal and $1,000,000 per Same Day ACH withdrawal, and `same-day-ach` withdrawals submitted after the Same Day ACH cutoff may be downgraded to Standard ACH.
