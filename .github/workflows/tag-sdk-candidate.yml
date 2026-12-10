@@ -65,7 +65,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LANGUAGE: ${{ inputs.language }}
-          PR: ${{ needs.verify.outputs.pr }}
+          PR: ${{ inputs.pr }}
           SDK_CANDIDATE_APP_SLUG: ${{ vars.SDK_CANDIDATE_APP_SLUG }}
           SDK_MERGE_APP_SLUG: ${{ vars.SDK_MERGE_APP_SLUG }}
         run: python3 control/pipeline/candidates/tag/release.py verify --sdk sdk --language "$LANGUAGE" --pr "$PR"
