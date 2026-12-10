@@ -16,7 +16,7 @@ def require(condition, message):
 
 
 def policy(language):
-    require(language in {"node", "ruby", "python", "java"}, "Unknown SDK")
+    require(language in {"go", "node", "ruby", "python", "java"}, "Unknown SDK")
     return json.loads((ROOT / language / "policy.json").read_text())
 
 
@@ -44,6 +44,9 @@ def check_index(sdk, rules, base="HEAD", env=None):
     # Read NUL-delimited names so quoted or unusual paths cannot change the policy.
     raw = git(sdk, "diff", "--cached", "--raw", "-z", "--no-renames", base, env=env).split(b"\0")
     require(raw.pop() == b"" and raw and len(raw) % 2 == 0, "Expected a nonempty staged patch")
+    if rules["group"] == "go-sdk":
+        _check_go_index(sdk, raw, base, env)
+        return
     for header, name in zip(raw[::2], raw[1::2]):
         old, new, _, _, change = header.decode("ascii").lstrip(":").split()
         name = name.decode("utf-8")
@@ -79,3 +82,53 @@ def check_index(sdk, rules, base="HEAD", env=None):
             version(new_v[0])
             from java.metadata import update_build_gradle_version
             require(update_build_gradle_version(before, old_v[0], new_v[0]) == after, "Generated diff changed Java package controls")
+
+
+GO_PRESERVED_PREFIXES = (".github/", "scripts/release/", ".circleci/", "legacy/tests/")
+GO_PRESERVED_FILES = {
+    ".fernignore", "README.md", "LICENSE",
+    "internal/caller.go", "internal/destination.go", "internal/destination_test.go",
+    "credential_destination_test.go", "core/custom_endpoint.go", "option/custom_endpoint.go",
+    "retry_default_test.go", "wire_test_security_test.go", "transfer_diligence_upload_test.go",
+}
+GO_GENERATED_PATH = re.compile(r"(?:[a-z][a-z0-9_]*/)*[a-z][a-z0-9_]*\.go")
+GO_GENERATED_DATA_FILES = {
+    "go.mod", "go.sum", ".fern/metadata.json", "CHANGELOG.md",
+    "reference.md", "wiremock/wiremock-mappings.json",
+}
+
+
+def _go_module_rewrite(data, previous, target):
+    return re.sub(
+        rb"github\.com/plaid/plaid-go/v" + str(previous).encode() + rb"(?![0-9A-Za-z_.-])",
+        f"github.com/plaid/plaid-go/v{target}".encode(),
+        data,
+    )
+
+
+def _check_go_index(sdk, raw, base, env):
+    base_mod = git(sdk, "show", base + ":go.mod", env=env)
+    next_mod = git(sdk, "show", ":go.mod", env=env)
+    prev_matches = re.findall(rb"^module\s+github\.com/plaid/plaid-go/v([1-9][0-9]*)\s*$", base_mod, re.MULTILINE)
+    next_matches = re.findall(rb"^module\s+github\.com/plaid/plaid-go/v([1-9][0-9]*)\s*$", next_mod, re.MULTILINE)
+    require(len(prev_matches) == 1 and int(prev_matches[0]) >= 49, "Unexpected Go SDK base module")
+    require(len(next_matches) == 1, "Unexpected Go SDK candidate module")
+    previous, target = int(prev_matches[0]), int(next_matches[0])
+    require(target in {previous, previous + 1}, "Go SDK major must stay current or advance by one")
+    for header, name in zip(raw[::2], raw[1::2]):
+        old, new, _, _, change = header.decode("ascii").lstrip(":").split()
+        name = name.decode("utf-8")
+        require(change in {"A", "M", "D"} and {old, new} <= {"100644", "000000"}, "Only regular source files may change")
+        require(not any(part in {"", ".", "..", ".git", ".github"} for part in name.split("/")), "Invalid generated path")
+        if name in GO_PRESERVED_FILES or name.startswith(GO_PRESERVED_PREFIXES):
+            rewritable = (name.endswith(".go") or name == "README.md") and not name.startswith((".github/", "scripts/release/", ".circleci/"))
+            require(
+                previous != target and change == "M" and rewritable
+                and git(sdk, "show", ":" + name, env=env) == _go_module_rewrite(git(sdk, "show", base + ":" + name, env=env), previous, target),
+                f"Review change outside generated files: {name}",
+            )
+            continue
+        require(
+            name in GO_GENERATED_DATA_FILES or (not name.startswith("scripts/") and GO_GENERATED_PATH.fullmatch(name) is not None),
+            f"Review change outside generated files: {name}",
+        )

@@ -87,7 +87,7 @@ def verify(language, run_id, sdk, output):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--language", required=True, choices=["node", "ruby", "python", "java"])
+    p.add_argument("--language", required=True, choices=["go", "node", "ruby", "python", "java"])
     p.add_argument("--run-id", required=True, type=int)
     p.add_argument("--sdk", required=True, type=Path)
     p.add_argument("--output", required=True, type=Path)

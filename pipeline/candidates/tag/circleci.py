@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 
 def verify_build(repo, branch, head, token=None):
-    if repo not in {"plaid/plaid-node", "plaid/plaid-ruby", "plaid/plaid-python", "plaid/plaid-java"} or not re.fullmatch(r"[0-9a-f]{40}", head):
+    if repo not in {"plaid/plaid-go", "plaid/plaid-node", "plaid/plaid-ruby", "plaid/plaid-python", "plaid/plaid-java"} or not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ValueError("Invalid SDK repository or revision")
     if branch in {"", ".", ".."}:
         raise ValueError("Expected an SDK branch")

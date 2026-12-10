@@ -9,7 +9,7 @@ import tempfile
 
 from verify import SOURCE, git, latest, policy, require, verify
 
-REPO_IDS = {"node": 9018691, "ruby": 16990413, "python": 17010581, "java": 18169577}
+REPO_IDS = {"go": 31613394, "node": 9018691, "ruby": 16990413, "python": 17010581, "java": 18169577}
 
 
 def outputs(**values):
@@ -65,8 +65,9 @@ def open_draft(sdk, language, run_id, m):
     else:
         is_breaking = m.get("breaking", True) is not False
         draft = is_breaking or os.environ.get("AUTO_MERGE_READY") != "true"
+        checker = "`apidiff`" if language == "go" else "`fern diff`"
         compat_note = ("Marked as breaking (or major bump) — kept as draft for human review."
-                       if is_breaking else "Verified non-breaking by `fern diff` against the previous release spec.")
+                       if is_breaking else f"Verified non-breaking by {checker} against the previous release.")
         body = (f"Review the generated {language} SDK for {m['version']} against the "
                 f"[OpenAPI change](https://github.com/{SOURCE}/commit/{m['source_commit']}). "
                 f"The [candidate build](https://github.com/{SOURCE}/actions/runs/{run_id}) records the tested package and source patch. "

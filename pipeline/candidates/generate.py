@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,17 @@ def published_version(language):
             release = root.find("./versioning/release")
             require(release is not None and release.text, "Maven Central metadata missing release version")
             return release.text.strip()
+    if language == "go":
+        tags = git(Path(os.environ["SDK_DIR"]).resolve(), "ls-remote", "--tags", "https://github.com/plaid/plaid-go.git", "refs/tags/v*").decode("utf-8")
+        versions = []
+        for line in tags.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and not parts[1].endswith("^{}"):
+                tag = parts[1].removeprefix("refs/tags/v")
+                if re.fullmatch(r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}", tag):
+                    versions.append((tuple(map(int, tag.split("."))), tag))
+        require(bool(versions), "Could not determine latest published Go SDK tag")
+        return max(versions)[1]
     raise ValueError(f"Unknown SDK: {language}")
 
 
@@ -48,6 +60,16 @@ def generation_inputs_changed(source_dir, prev_commit, language, group, cli_vers
         return True
 
     for rel_path in ("fern/fern.config.json", "fern/openapi-overlay.yml"):
+        if language == "go" and rel_path == "fern/fern.config.json":
+            # Go pins its own CLI version in pipeline/generation/settings.json; only check
+            # shared non-version settings from fern/fern.config.json.
+            prev_cfg = json.loads(git(source_dir, "show", f"{prev_commit}:{rel_path}").decode("utf-8"))
+            curr_cfg = json.loads((source_dir / rel_path).read_text(encoding="utf-8"))
+            prev_cfg.pop("version", None)
+            curr_cfg.pop("version", None)
+            if prev_cfg != curr_cfg:
+                return True
+            continue
         prev_bytes = git(source_dir, "show", f"{prev_commit}:{rel_path}")
         if prev_bytes != (source_dir / rel_path).read_bytes():
             return True
@@ -105,7 +127,7 @@ def main():
     rules = policy(language)
     sdk = Path(os.environ["SDK_DIR"]).resolve()
     sdk_metadata = json.loads((sdk / ".fern/metadata.json").read_text())
-    base_version = version(sdk_metadata["sdkVersion"])
+    base_version = version(sdk_metadata["sdkVersion"].removeprefix("v"))
     prev_source_commit = sdk_metadata.get("originGitCommit", "")
     require(published_version(language) == base_version, "Wait for SDK master and the published package to agree")
     if not next_version:
@@ -119,6 +141,51 @@ def main():
     sdk_base = git(sdk, "rev-parse", "HEAD").decode().strip()
     require(not git(SOURCE_DIR, "status", "--porcelain", "--untracked-files=no") and not git(sdk, "status", "--porcelain"),
             "Generation must start from clean source and SDK revisions")
+    if language == "go":
+        go_settings = json.loads((SOURCE_DIR / "pipeline/generation/settings.json").read_text(encoding="utf-8"))
+        go_cli = go_settings["cli_version"]
+        inputs_breaking = (
+            int(next_version.split(".")[0]) != int(base_version.split(".")[0])
+            or len(prev_source_commit) != 40
+        )
+        if not inputs_breaking:
+            try:
+                inputs_breaking = generation_inputs_changed(
+                    SOURCE_DIR, prev_source_commit, language, rules["group"], go_cli, rules, sdk_metadata
+                )
+            except (subprocess.CalledProcessError, KeyError, ValueError) as exc:
+                print(f"Could not verify Go generation inputs against {prev_source_commit[:8]} ({exc}); marking candidate as breaking")
+                inputs_breaking = True
+        with tempfile.TemporaryDirectory() as name:
+            result_path = Path(name) / "go-result.json"
+            subprocess.run(
+                [sys.executable, "-B", str(ROOT / "go/build.py")],
+                cwd=SOURCE_DIR,
+                check=True,
+                env={
+                    **os.environ,
+                    "SDK_DIR": str(sdk),
+                    "SOURCE_DIR": str(SOURCE_DIR),
+                    "SOURCE_COMMIT": source_sha,
+                    "OUTPUT_DIR": str(output),
+                    "CANDIDATE_VERSION": next_version,
+                    "GO_INPUTS_BREAKING": "true" if inputs_breaking else "false",
+                    "GO_RESULT_PATH": str(result_path),
+                },
+            )
+            breaking = bool(json.loads(result_path.read_text(encoding="utf-8"))["breaking"])
+        package = output / rules["package_name"].format(version=next_version)
+        require(package.is_file() and not package.is_symlink() and list(output.iterdir()) == [package],
+                "Expected exactly the release package")
+        git(sdk, "add", "-A")
+        check_index(sdk, rules)
+        patch = output / "candidate.patch"
+        patch.write_bytes(source_patch(sdk))
+        manifest = dict(schema_version=2, language=language, version=next_version, source_commit=source_sha,
+                        sdk_base=sdk_base, sdk_tree=git(sdk, "write-tree").decode().strip(), patch_sha256=sha256(patch),
+                        package_name=package.name, package_sha256=sha256(package), breaking=breaking)
+        (output / "candidate.json").write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
+        return
     with tempfile.TemporaryDirectory() as name:
         work = Path(name)
         shutil.copytree(SOURCE_DIR / "fern", work / "fern")

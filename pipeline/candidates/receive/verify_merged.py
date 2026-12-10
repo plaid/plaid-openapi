@@ -45,7 +45,7 @@ def verify_merged(language, run_id, sdk, commit, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--language", choices=["node", "ruby", "python", "java"], required=True)
+    parser.add_argument("--language", choices=["go", "node", "ruby", "python", "java"], required=True)
     parser.add_argument("--run-id", type=int, required=True)
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--commit", required=True)
