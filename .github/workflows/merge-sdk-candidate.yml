@@ -64,7 +64,6 @@ jobs:
           SDK_CIRCLECI_READ_TOKEN: ${{ secrets.SDK_CIRCLECI_READ_TOKEN }}
           SDK_CANDIDATE_APP_SLUG: ${{ vars.SDK_CANDIDATE_APP_SLUG }}
           SDK_MERGE_APP_SLUG: ${{ vars.SDK_MERGE_APP_SLUG }}
-          SDK_AUTOMERGE_ENABLED: 'false'
           LANGUAGE: ${{ inputs.language }}
           PR: ${{ inputs.pr }}
         run: python3 control/pipeline/candidates/merge/merge.py verify --sdk sdk --language "$LANGUAGE" --pr "$PR"

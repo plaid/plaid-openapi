@@ -2,7 +2,7 @@ name: Generate a Node SDK candidate
 on:
   workflow_dispatch:
     inputs:
-      version:
+      next_version:
         description: Candidate version (defaults to the next minor)
         required: false
         type: string
@@ -22,4 +22,4 @@ jobs:
       attestations: write
     with:
       language: node
-      next_version: ${{ inputs.version || '' }}
+      next_version: ${{ inputs.next_version || '' }}

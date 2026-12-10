@@ -72,8 +72,6 @@ def merged_candidate(language, pr_number):
     require(pr["user"]["type"] == bot["type"] == "Bot" and pr["user"]["id"] == bot["id"],
             "Candidate PR author differs from the configured App")
     commit, head = oid(pr["merge_commit_sha"]), oid(pr["head"]["sha"])
-    current = api(f"repos/{repo}/git/ref/heads/master")["object"]["sha"]
-    require(current == commit, "Master advanced beyond the candidate merge")
     reviews = api(f"repos/{repo}/pulls/{pr_number}/reviews?per_page=100", pages=True)
     merge_slug = os.environ.get("SDK_MERGE_APP_SLUG", "")
     auto_merged = False
@@ -109,7 +107,10 @@ def retained_manifest(sdk, language, source_run, commit):
 def verify(args):
     source_run, commit, head, auto_merged = merged_candidate(args.language, args.pr)
     remote = "https://github.com/" + REPOSITORIES[args.language] + ".git"
-    git(args.sdk, "fetch", "--no-tags", remote, commit, head)
+    master = oid(api(f"repos/{REPOSITORIES[args.language]}/git/ref/heads/master")["object"]["sha"])
+    git(args.sdk, "fetch", "--no-tags", remote, master, commit, head)
+    require(subprocess.run(["git", "-C", str(args.sdk), "merge-base", "--is-ancestor", commit, master]).returncode == 0,
+            "Merged candidate commit is not an ancestor of master")
     base = oid(git(args.sdk, "rev-parse", commit + "^1"))
     tree = oid(git(args.sdk, "rev-parse", commit + "^{tree}"))
     require(tree == git(args.sdk, "rev-parse", head + "^{tree}"), "The approved tree differs from the merged tree")
@@ -165,7 +166,10 @@ def sign(args):
     require(re.fullmatch(r"[0-9a-f]{64}", args.manifest), "Expected the verified manifest digest")
     repo = REPOSITORIES[args.language]
     remote = f"https://github.com/{repo}.git"
-    git(args.sdk, "fetch", "--no-tags", remote, commit)
+    master = oid(api(f"repos/{repo}/git/ref/heads/master")["object"]["sha"])
+    git(args.sdk, "fetch", "--no-tags", remote, master, commit)
+    require(subprocess.run(["git", "-C", str(args.sdk), "merge-base", "--is-ancestor", commit, master]).returncode == 0,
+            "Merged candidate commit is not an ancestor of master")
     require(git(args.sdk, "rev-parse", commit + "^{tree}") == oid(args.tree), "Verified tree changed")
     tag = release_tag(args.language, args.version)
     message = f"Release {repo} {tag}\n\nCandidate-Run: {source_run}\nCandidate-SHA256: {args.manifest}"
@@ -196,7 +200,10 @@ def sign(args):
         require(git(args.sdk, "cat-file", "tag", tag).split("\n\n", 1)[1].split("-----BEGIN SSH SIGNATURE-----")[0].strip() == message,
                 "Unexpected release tag evidence")
         if tag not in remote_tags:
-            require(api(f"repos/{repo}/git/ref/heads/master")["object"]["sha"] == commit, "Master advanced before signing")
+            current_master = oid(api(f"repos/{repo}/git/ref/heads/master")["object"]["sha"])
+            git(args.sdk, "fetch", "--no-tags", remote, current_master)
+            require(subprocess.run(["git", "-C", str(args.sdk), "merge-base", "--is-ancestor", commit, current_master]).returncode == 0,
+                    "Merged candidate commit is no longer on master")
             auth = base64.b64encode(("x-access-token:" + os.environ["SDK_RELEASE_TOKEN"]).encode()).decode()
             env = dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.https://github.com/.extraheader",
                        GIT_CONFIG_VALUE_0="AUTHORIZATION: basic " + auth)

@@ -89,6 +89,7 @@ class SignedTags(unittest.TestCase):
                 proof = json.dumps({"sdk_base": base, "version": sdk_version}).encode()
                 with self.subTest(head=head, base=base, sdk_version=sdk_version), \
                         patch.object(release, "merged_candidate", return_value=("15", merged, head, False)), \
+                        patch.object(release, "api", return_value={"object": {"sha": merged}}), \
                         patch.object(release, "retained_manifest", return_value=proof) as retained:
                     if error:
                         with self.assertRaisesRegex(ValueError, error):
@@ -110,13 +111,25 @@ class SignedTags(unittest.TestCase):
         with patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
             breaking_proof = json.dumps({"sdk_base": self.commit, "version": "54.0.1", "breaking": True}).encode()
             with patch.object(release, "merged_candidate", return_value=("15", merged, merged, True)), \
+                    patch.object(release, "api", return_value={"object": {"sha": merged}}), \
                     patch.object(release, "retained_manifest", return_value=breaking_proof):
                 with self.assertRaisesRegex(ValueError, "non-breaking"):
                     release.verify(self.args)
             safe_proof = json.dumps({"sdk_base": self.commit, "version": "54.0.1", "breaking": False}).encode()
             with patch.object(release, "merged_candidate", return_value=("15", merged, merged, True)), \
+                    patch.object(release, "api", return_value={"object": {"sha": merged}}), \
                     patch.object(release, "retained_manifest", return_value=safe_proof):
                 release.verify(self.args)
+
+    def test_retry_tag_succeeds_after_master_advances(self):
+        # Simulate another commit (e.g. README fix) landing on master before retrying tag creation.
+        git(self.sdk, "commit", "--allow-empty", "-qm", "later readme fix")
+        git(self.sdk, "push", "-q", str(self.remote), "master")
+        later_master = git(self.sdk, "rev-parse", "HEAD")
+        with patch.object(release, "merged_candidate", return_value=("15", self.commit, self.commit, False)), \
+             patch.object(release, "api", return_value={"object": {"sha": later_master}}):
+            release.sign(self.args)
+        self.assertEqual(git(self.remote, "rev-parse", "v54.0.1^{}"), self.commit)
 
     def test_sign_and_retry_verify_same_immutable_tag(self):
         self.run_sign()

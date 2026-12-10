@@ -170,8 +170,6 @@ def verify(args):
     git(args.sdk, "fetch", "--no-tags", remote, base, head)
     require(git(args.sdk, "rev-parse", head + "^1").decode().strip() == base, "PR head parent differs from master")
     m = verify_pr_tree(args.sdk, args.language, source_run, base, head)
-    if os.environ.get("SDK_AUTOMERGE_ENABLED") == "true" and os.environ.get("SDK_REVIEW_RULESET_ID"):
-        check_branch_controls(repo, os.environ["SDK_REVIEW_RULESET_ID"], token=os.environ.get("MERGE_READ_TOKEN"))
     outputs = dict(ready="true", pr=str(pr_number), base=base, head=head, version=m["version"], source_run=source_run)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as out:
         for k, v in outputs.items():
