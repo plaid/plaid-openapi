@@ -33,7 +33,7 @@ java -Xmx3g -jar "$work/generator.jar" generate -g ruby -i "$work/spec.json" -o 
   --global-property apiTests=false,modelTests=false,apiDocs=false,modelDocs=false \
   --additional-properties 'gemName=plaid,gemRequiredRubyVersion=>= 3.2.0,gemVersion=53.0.0,plaidApiVersion=2020-09-14,useAutoload=true,legacyDiscriminatorBehavior=true' \
   > "$work/legacy.log" 2>&1 || { tail -60 "$work/legacy.log"; exit 1; }
-python3 "$controls/legacy.py" "$work/generated" "$SDK_DIR"
+python3 "$controls/legacy.py" "$work/generated" "$SDK_DIR" "$CANDIDATE_VERSION"
 
 # Only generated SDK sources, wire tests, wire mappings, and the generated API
 # reference may cross into the checkout. Preserve the gemspec and publish controls.

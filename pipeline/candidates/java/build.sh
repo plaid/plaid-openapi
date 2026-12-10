@@ -213,7 +213,8 @@ public class LoadBoth {
         throw new AssertionError("Expected 3 requests (0 retries), got " + userAgents.size());
       }
       String expectedUa = "Plaid Java v" + expectedVersion;
-      if (!expectedUa.equals(userAgents.get(0)) || !expectedUa.equals(userAgents.get(1))) {
+      String expectedLegacyUa = expectedUa + " (Legacy)";
+      if (!expectedUa.equals(userAgents.get(0)) || !expectedLegacyUa.equals(userAgents.get(1))) {
         throw new AssertionError("Unexpected User-Agents: " + userAgents);
       }
     } finally {

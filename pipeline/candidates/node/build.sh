@@ -34,6 +34,17 @@ java -jar "$temporary/generator.jar" generate -g typescript-axios \
 for source in api base common configuration index; do
   cp "$temporary/legacy/$source.ts" "$SDK_DIR/legacy/$source.ts"
 done
+# Match the bundled legacy User-Agent convention: Plaid Node v<version> (Legacy).
+SDK_DIR="$SDK_DIR" CANDIDATE_VERSION="$CANDIDATE_VERSION" "${PYTHON:-python3}" - <<'PY'
+import os, re
+from pathlib import Path
+cfg = Path(os.environ["SDK_DIR"]) / "legacy/configuration.ts"
+text = cfg.read_text(encoding="utf-8")
+pat = re.compile(r"`Plaid Node v[^`]*`")
+if len(pat.findall(text)) != 1:
+    raise ValueError("Expected one User-Agent in legacy/configuration.ts")
+cfg.write_text(pat.sub(f"`Plaid Node v{os.environ['CANDIDATE_VERSION']} (Legacy)`", text, count=1), encoding="utf-8")
+PY
 
 
 "${PYTHON:-python3}" "$SOURCE_DIR/pipeline/candidates/node/assemble.py"

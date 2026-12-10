@@ -6,7 +6,10 @@ import re
 import shutil
 
 
-def assemble(generated, sdk):
+USER_AGENT = re.compile(r'"Plaid Ruby v[^"]*"')
+
+
+def assemble(generated, sdk, version=None):
     target = sdk / "lib/plaid"
     existing = (target / "legacy/version.rb").read_text()
     banner, separator, _ = existing.partition("\n\n")
@@ -38,6 +41,10 @@ def assemble(generated, sdk):
         text = re.sub(r"^module Plaid$", "module Plaid::Legacy", text, flags=re.MULTILINE)
         text = re.sub(r"""((?:\brequire\s+|\.autoload\s+:\w+,\s*)['"])plaid/""", r"\1plaid/legacy/", text)
         text = re.sub(r"""^(\s*require\s+)(['"])plaid\2""", r"\1\2plaid/legacy\2", text, flags=re.MULTILINE)
+        if version and path == library / "api_client.rb":
+            if len(USER_AGENT.findall(text)) != 1:
+                raise ValueError("Expected one User-Agent string in legacy Ruby api_client.rb")
+            text = USER_AGENT.sub(f'"Plaid Ruby v{version} (Legacy)"', text, count=1)
         output = target / "legacy.rb" if path == entry else legacy / path.relative_to(library)
         if path == entry:
             text = "module Plaid\n  module Legacy\n  end\nend\n\n" + text
@@ -49,5 +56,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("generated", type=Path)
     parser.add_argument("sdk", type=Path)
+    parser.add_argument("version", nargs="?", default=None)
     args = parser.parse_args()
-    assemble(args.generated, args.sdk)
+    assemble(args.generated, args.sdk, args.version)

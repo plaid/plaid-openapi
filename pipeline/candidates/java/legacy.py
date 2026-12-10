@@ -101,7 +101,7 @@ def assemble(generated, sdk, version):
             matches = USER_AGENT.findall(adapted)
             if len(matches) != 1:
                 raise ValueError("Expected one User-Agent string in legacy Java ApiClient.java")
-            adapted = USER_AGENT.sub(f'"Plaid Java v{version}"', adapted)
+            adapted = USER_AGENT.sub(f'"Plaid Java v{version} (Legacy)"', adapted)
         prepared[rel] = HEADER + adapted
 
     shutil.rmtree(legacy)

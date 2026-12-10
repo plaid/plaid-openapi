@@ -30,7 +30,7 @@ class JavaLegacyAssembly(unittest.TestCase):
         self.assertFalse((self.target / "Retired.java").exists())
         api_client = (self.target / "ApiClient.java").read_text()
         self.assertIn("package com.plaid.client.legacy;", api_client)
-        self.assertIn('"Plaid Java v49.1.0"', api_client)
+        self.assertIn('"Plaid Java v49.1.0 (Legacy)"', api_client)
         self.assertNotIn("date =", api_client)
         self.assertIn("import com.plaid.client.legacy.model.Item;", (self.target / "request/PlaidApi.java").read_text())
 
