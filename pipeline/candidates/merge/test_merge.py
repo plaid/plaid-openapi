@@ -30,7 +30,11 @@ class AutoMergeTests(unittest.TestCase):
 
     def test_branch_controls_require_strict_ci_and_pr_only_bypass_ruleset(self):
         protection = {
-            "required_status_checks": {"strict": True, "contexts": ["ci/circleci: build"], "checks": []},
+            "required_status_checks": {
+                "strict": True,
+                "contexts": ["build"],
+                "checks": [{"context": "build", "app_id": 15368}],
+            },
             "required_pull_request_reviews": None,
         }
         effective = [{"type": "pull_request", "ruleset_id": 42}]

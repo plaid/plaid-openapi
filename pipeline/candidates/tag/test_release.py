@@ -80,10 +80,10 @@ class ReviewedHeads(unittest.TestCase):
                 {"type": "Bot", "id": 10},
                 [],
                 {"type": "Bot", "id": 20},
-                [{"context": "ci/circleci: build", "state": "success"}],
             ],
-        ):
+        ), patch("gh_ci.verify_build") as verify_ci:
             pr_num, run_id, commit, head, auto_merged = release.merged_candidate("node", "")
+        verify_ci.assert_called_once_with("plaid/plaid-node", "sdk-candidate/node/48671710579", head_sha)
         self.assertEqual((pr_num, run_id, commit, head, auto_merged), ("731", "48671710579", push_sha, head_sha, True))
 
 
