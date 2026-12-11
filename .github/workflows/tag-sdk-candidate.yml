@@ -99,6 +99,7 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.commit }}
           path: sdk
+          fetch-depth: 0
           persist-credentials: false
       - name: Mint the publisher App's token for this repository
         id: publisher
@@ -121,7 +122,7 @@ jobs:
           SDK_RELEASE_APP_SLUG: ${{ vars.SDK_RELEASE_APP_SLUG }}
           ACTUAL_RELEASE_APP_SLUG: ${{ steps.publisher.outputs.app-slug }}
           LANGUAGE: ${{ inputs.language }}
-          PR: ${{ inputs.pr }}
+          PR: ${{ needs.verify.outputs.pr }}
           COMMIT: ${{ needs.verify.outputs.commit }}
           HEAD: ${{ needs.verify.outputs.head }}
           TREE: ${{ needs.verify.outputs.tree }}
