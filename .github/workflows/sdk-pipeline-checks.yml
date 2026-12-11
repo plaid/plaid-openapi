@@ -41,6 +41,8 @@ jobs:
           python3 -B -m unittest discover -s pipeline/generation -p 'test_*.py' -v
           python3 -B -m unittest discover -s pipeline/legacy -p 'test_*.py' -v
           go test pipeline/generation/harden_internal_tests.go pipeline/generation/harden_internal_tests_test.go
+      - name: Validate Fern overlay coverage for the public OpenAPI spec
+        run: python3 -B pipeline/generation/overlay_coverage.py --spec 2020-09-14.yml --overlay fern/openapi-overlay.yml
       - name: Validate SDK candidate artifacts and patch boundaries
         run: python3 -B -m unittest discover -s pipeline/candidates -p 'test_*.py' -v
       - name: Check SDK signed tag policy
