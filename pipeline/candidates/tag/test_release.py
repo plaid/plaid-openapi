@@ -23,6 +23,18 @@ class ReviewedHeads(unittest.TestCase):
         self.assertFalse(release.approved([review("APPROVED", association="NONE")], "abc"))
         self.assertFalse(release.approved([review("APPROVED")], "different"))
 
+    def test_approved_accepts_private_org_member_with_write_permission(self):
+        rev = dict(
+            user={"type": "User", "id": 42, "login": "ngyna"},
+            author_association="CONTRIBUTOR",
+            state="APPROVED",
+            commit_id="abc",
+        )
+        with patch.object(release, "api", return_value={"permission": "admin"}):
+            self.assertTrue(release.approved([rev], "abc", repo="plaid/plaid-go"))
+        with patch.object(release, "api", return_value={"permission": "read"}):
+            self.assertFalse(release.approved([rev], "abc", repo="plaid/plaid-go"))
+
     def test_tag_conventions(self):
         self.assertEqual(release.release_tag("go", "51.1.0"), "v51.1.0")
         self.assertEqual(release.release_tag("node", "54.0.1"), "54.0.1")

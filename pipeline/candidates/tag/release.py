@@ -45,13 +45,33 @@ def oid(value):
     return value
 
 
-def approved(reviews, head):
+def _is_maintainer_review(repo, review, cache):
+    if review["user"]["type"] != "User":
+        return False
+    if review.get("author_association") in {"MEMBER", "OWNER", "COLLABORATOR"}:
+        return True
+    login = review["user"].get("login", "")
+    if not login or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", login):
+        return False
+    if login not in cache:
+        perm = api(f"repos/{repo}/collaborators/{login}/permission")
+        cache[login] = perm.get("permission") in {"write", "maintain", "admin"}
+    return cache[login]
+
+
+def approved(reviews, head, *, repo=None):
     # GitHub returns reviews chronologically. A later COMMENTED review does not
     # supersede a reviewer's last decision.
     latest = {}
+    cache = {}
     for review in reviews:
-        if (review["user"]["type"] == "User" and review["author_association"] in {"MEMBER", "OWNER", "COLLABORATOR"}
-                and review["state"] in {"APPROVED", "DISMISSED", "CHANGES_REQUESTED"}):
+        if review["state"] not in {"APPROVED", "DISMISSED", "CHANGES_REQUESTED"}:
+            continue
+        if repo is None:
+            is_maint = review["user"]["type"] == "User" and review.get("author_association") in {"MEMBER", "OWNER", "COLLABORATOR"}
+        else:
+            is_maint = _is_maintainer_review(repo, review, cache)
+        if is_maint:
             latest[review["user"]["id"]] = review
     return (any(r["state"] == "APPROVED" and r["commit_id"] == head for r in latest.values())
             and all(r["state"] != "CHANGES_REQUESTED" for r in latest.values()))
@@ -96,14 +116,16 @@ def merged_candidate(language, pr_number):
         auto_merged = (merged_by.get("type") == merge_bot["type"] == "Bot" and merged_by.get("id") == merge_bot["id"])
     if auto_merged:
         latest = {}
+        cache = {}
         for review in reviews:
-            if (review["user"]["type"] == "User" and review["author_association"] in {"MEMBER", "OWNER", "COLLABORATOR"}
-                    and review["state"] in {"APPROVED", "DISMISSED", "CHANGES_REQUESTED"}):
+            if review["state"] not in {"APPROVED", "DISMISSED", "CHANGES_REQUESTED"}:
+                continue
+            if _is_maintainer_review(repo, review, cache):
                 latest[review["user"]["id"]] = review
         require(all(r["state"] != "CHANGES_REQUESTED" for r in latest.values()),
                 "Human changes-requested review blocks tagging")
     else:
-        require(approved(reviews, head), "A human maintainer must approve the exact candidate head")
+        require(approved(reviews, head, repo=repo), "A human maintainer must approve the exact candidate head")
     statuses = api(f"repos/{repo}/commits/{head}/statuses?per_page=100", pages=True)
     status = next((s for s in statuses if s["context"] == "ci/circleci: build"), None)
     require(status and status["state"] == "success", "Expected the required passing CircleCI status on the approved head")
