@@ -101,10 +101,19 @@ def check_branch_controls(repo, ruleset_id, token=None):
 def no_human_block(repo, pr_number):
     reviews = api(f"repos/{repo}/pulls/{pr_number}/reviews?per_page=100", pages=True)
     latest = {}
+    cache = {}
     for review in reviews:
-        if (review["user"]["type"] == "User"
-                and review["author_association"] in {"MEMBER", "OWNER", "COLLABORATOR"}
-                and review["state"] in {"APPROVED", "DISMISSED", "CHANGES_REQUESTED"}):
+        if review["user"]["type"] != "User" or review["state"] not in {"APPROVED", "DISMISSED", "CHANGES_REQUESTED"}:
+            continue
+        is_maint = review.get("author_association") in {"MEMBER", "OWNER", "COLLABORATOR"}
+        if not is_maint:
+            login = review["user"].get("login", "")
+            if login and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?", login):
+                if login not in cache:
+                    perm = api(f"repos/{repo}/collaborators/{login}/permission")
+                    cache[login] = perm.get("permission") in {"write", "maintain", "admin"}
+                is_maint = cache[login]
+        if is_maint:
             latest[review["user"]["id"]] = review
     require(all(r["state"] != "CHANGES_REQUESTED" for r in latest.values()),
             "Human changes-requested review blocks auto-merge")
