@@ -77,7 +77,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      statuses: read
+      checks: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -101,7 +102,6 @@ jobs:
           permission-contents: write
           permission-pull-requests: read
           permission-administration: read
-          permission-statuses: read
       - name: Verify ruleset and merge the pinned candidate head
         env:
           GH_TOKEN: ${{ github.token }}

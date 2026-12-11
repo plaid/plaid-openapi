@@ -172,7 +172,7 @@ def verify(args):
     master_sha = oid(api(f"repos/{repo}/git/ref/heads/master")["object"]["sha"])
     require(master_sha == base, "SDK master advanced beyond candidate PR base")
     no_human_block(repo, pr_number)
-    ci_state = check_status(repo, head)
+    ci_state = check_status(repo, head, branch=pr["head"]["ref"])
     if ci_state == "pending":
         print(f"Candidate PR #{pr_number} is still waiting on GitHub Actions '{CI_CHECK_NAME}'")
         return
