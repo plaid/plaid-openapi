@@ -126,9 +126,8 @@ def merged_candidate(language, pr_number):
                 "Human changes-requested review blocks tagging")
     else:
         require(approved(reviews, head, repo=repo), "A human maintainer must approve the exact candidate head")
-    statuses = api(f"repos/{repo}/commits/{head}/statuses?per_page=100", pages=True)
-    status = next((s for s in statuses if s["context"] == "ci/circleci: build"), None)
-    require(status and status["state"] == "success", "Expected the required passing CircleCI status on the approved head")
+    from gh_ci import verify_build
+    verify_build(repo, pr["head"]["ref"], head)
     return pr_number, source_run[1], commit, head, auto_merged
 
 

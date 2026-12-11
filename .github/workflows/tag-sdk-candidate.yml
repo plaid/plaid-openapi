@@ -29,7 +29,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      statuses: read
+      checks: read
+      actions: read
       attestations: read
     outputs:
       pr: ${{ steps.verify.outputs.pr }}
@@ -70,13 +71,13 @@ jobs:
           SDK_MERGE_APP_SLUG: ${{ vars.SDK_MERGE_APP_SLUG }}
         run: python3 control/pipeline/candidates/tag/release.py verify --sdk sdk --language "$LANGUAGE" --pr "$PR"
 
-      - name: Confirm the exact approved commit with CircleCI
+      - name: Confirm the exact approved commit with GitHub Actions CI
         env:
-          SDK_CIRCLECI_READ_TOKEN: ${{ secrets.SDK_CIRCLECI_READ_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           LANGUAGE: ${{ inputs.language }}
           SOURCE_RUN: ${{ steps.verify.outputs.source_run }}
           HEAD: ${{ steps.verify.outputs.head }}
-        run: python3 control/pipeline/candidates/tag/circleci.py "$GITHUB_REPOSITORY" "sdk-candidate/$LANGUAGE/$SOURCE_RUN" "$HEAD"
+        run: python3 control/pipeline/candidates/tag/gh_ci.py "$GITHUB_REPOSITORY" "sdk-candidate/$LANGUAGE/$SOURCE_RUN" "$HEAD"
 
   sign:
     needs: verify
@@ -87,7 +88,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      statuses: read
+      checks: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

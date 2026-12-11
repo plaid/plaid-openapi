@@ -12,7 +12,7 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from receive.evidence import FILES, evidence_files, verify_manifest
 from receive.verify_merged import verify_merged
-from tag.circleci import verify_build
+from tag.gh_ci import ACTIONS_APP_ID, CI_CHECK_NAME, check_status, verify_build
 from common import check_index, git, policy, require, source_patch
 
 REPOSITORIES = {
@@ -22,7 +22,6 @@ REPOSITORIES = {
     "python": "plaid/plaid-python",
     "java": "plaid/plaid-java",
 }
-CI_CONTEXT = "ci/circleci: build"
 VERSION = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 
 
@@ -69,10 +68,9 @@ def discover(repo, language, creator_bot_id):
 def check_branch_controls(repo, ruleset_id, token=None):
     protection = api(f"repos/{repo}/branches/master/protection", token=token)
     checks = protection.get("required_status_checks") or {}
-    contexts = set(checks.get("contexts") or [])
-    contexts.update(item.get("context") for item in (checks.get("checks") or []))
-    require(checks.get("strict") is True and CI_CONTEXT in contexts,
-            "Auto-merge requires strict branch protection with ci/circleci: build")
+    bound = [item.get("app_id") for item in (checks.get("checks") or []) if item.get("context") == CI_CHECK_NAME]
+    require(checks.get("strict") is True and bound == [ACTIONS_APP_ID],
+            f"Auto-merge requires strict branch protection with GitHub Actions check '{CI_CHECK_NAME}'")
     require(not protection.get("required_pull_request_reviews"),
             "Move PR approval into a repository ruleset with PR-only bypass for the merger App")
     require(re.fullmatch(r"[1-9][0-9]*", str(ruleset_id)) is not None, "Configure SDK_REVIEW_RULESET_ID")
@@ -174,13 +172,12 @@ def verify(args):
     master_sha = oid(api(f"repos/{repo}/git/ref/heads/master")["object"]["sha"])
     require(master_sha == base, "SDK master advanced beyond candidate PR base")
     no_human_block(repo, pr_number)
-    statuses = api(f"repos/{repo}/commits/{head}/statuses?per_page=100", pages=True)
-    ci = next((s for s in statuses if s["context"] == CI_CONTEXT), None)
-    if ci is None or ci['state'] == 'pending':
-        print(f"Candidate PR #{pr_number} is still waiting on {CI_CONTEXT}")
+    ci_state = check_status(repo, head)
+    if ci_state == "pending":
+        print(f"Candidate PR #{pr_number} is still waiting on GitHub Actions '{CI_CHECK_NAME}'")
         return
-    require(ci["state"] == "success", f"Required status {CI_CONTEXT} failed on candidate PR #{pr_number}")
-    verify_build(repo, pr["head"]["ref"], head, os.environ.get("SDK_CIRCLECI_READ_TOKEN"))
+    require(ci_state == "success", f"Required GitHub Actions check '{CI_CHECK_NAME}' failed on candidate PR #{pr_number}")
+    verify_build(repo, pr["head"]["ref"], head)
     remote = f"https://github.com/{repo}.git"
     git(args.sdk, "fetch", "--no-tags", remote, base, head)
     require(git(args.sdk, "rev-parse", head + "^1").decode().strip() == base, "PR head parent differs from master")

@@ -29,7 +29,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      statuses: read
+      checks: read
+      actions: read
       attestations: read
     outputs:
       ready: ${{ steps.verify.outputs.ready }}
@@ -57,11 +58,10 @@ jobs:
           path: sdk
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify non-breaking candidate, attestation, patch and CircleCI
+      - name: Verify non-breaking candidate, attestation, patch and CI
         id: verify
         env:
           GH_TOKEN: ${{ github.token }}
-          SDK_CIRCLECI_READ_TOKEN: ${{ secrets.SDK_CIRCLECI_READ_TOKEN }}
           SDK_CANDIDATE_APP_SLUG: ${{ vars.SDK_CANDIDATE_APP_SLUG }}
           SDK_MERGE_APP_SLUG: ${{ vars.SDK_MERGE_APP_SLUG }}
           LANGUAGE: ${{ inputs.language }}
