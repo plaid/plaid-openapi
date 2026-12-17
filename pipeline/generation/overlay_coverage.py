@@ -13,9 +13,16 @@ from common import PipelineError, require
 
 METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
 AUTH_FIELDS = {"client_id", "secret"}
-# The checked-in overlay uses member selectors and object wildcards. Stop for
-# review if it adopts other JSONPath features instead of silently ignoring them.
-TOKEN = re.compile(r"\.([A-Za-z_][A-Za-z0-9_-]*)|\['([^'\\]*)'\]|\[\*\]")
+# The checked-in overlay uses member selectors, object wildcards, and key-name
+# regex filters (`/pat/.test(@property)` joined with `&&`). Stop for review if
+# it adopts other JSONPath features instead of silently ignoring them.
+TOKEN = re.compile(
+    r"\.([A-Za-z_][A-Za-z0-9_-]*)"
+    r"|\['([^'\\]*)'\]"
+    r"|\[\*\]"
+    r"|\[\?\((!?/[^/]+/\.test\(@property\)(?:\s*&&\s*!?/[^/]+/\.test\(@property\))*)\)\]"
+)
+KEY_REGEX_CLAUSE = re.compile(r"^(!?)/([^/]+)/\.test\(@property\)$")
 
 
 class UniqueLoader(yaml.SafeLoader):
@@ -43,6 +50,22 @@ def load(data: bytes) -> dict:
     return result
 
 
+def compile_key_filter(expr: str, full_expression: str):
+    """Compile an allowlisted @property regex predicate from a JSONPath filter."""
+    clauses = []
+    for raw in expr.split("&&"):
+        match = KEY_REGEX_CLAUSE.fullmatch(raw.strip())
+        require(match is not None, f"Unsupported overlay target; review coverage check: {full_expression}")
+        negated = match[1] == "!"
+        try:
+            pattern = re.compile(match[2])
+        except re.error as exc:
+            raise PipelineError(f"Invalid overlay target regex: {full_expression}") from exc
+        clauses.append((negated, pattern))
+    require(bool(clauses), f"Unsupported overlay target; review coverage check: {full_expression}")
+    return lambda key: all((not pat.search(key)) if neg else bool(pat.search(key)) for neg, pat in clauses)
+
+
 def targets(document: dict, expression: str) -> list[tuple[dict, str]]:
     require(isinstance(expression, str) and expression.startswith("$"), "Invalid overlay target")
     nodes = [(None, None, document)]
@@ -51,10 +74,14 @@ def targets(document: dict, expression: str) -> list[tuple[dict, str]]:
         match = TOKEN.match(expression, position)
         require(match is not None, f"Unsupported overlay target; review coverage check: {expression}")
         key = match[1] or match[2]
+        filter_expr = match[3]
+        key_pred = compile_key_filter(filter_expr, expression) if filter_expr is not None else None
         selected = []
         for _, _, value in nodes:
             require(isinstance(value, dict), f"Overlay target traverses a non-object: {expression}")
-            if key is None:
+            if key_pred is not None:
+                selected.extend((value, k, v) for k, v in value.items() if isinstance(k, str) and key_pred(k))
+            elif key is None:
                 selected.extend((value, k, v) for k, v in value.items())
             elif key in value:
                 selected.append((value, key, value[key]))
@@ -68,8 +95,6 @@ def merge(target: dict, update: dict) -> None:
     for key, value in update.items():
         if isinstance(target.get(key), dict) and isinstance(value, dict):
             merge(target[key], value)
-        elif isinstance(target.get(key), list) and isinstance(value, list):
-            target[key].extend(deepcopy(value))
         else:
             target[key] = deepcopy(value)
 
@@ -117,6 +142,7 @@ def resolve(document: dict, value: dict, seen: frozenset[str] = frozenset()):
 def check(spec: dict, overlay: dict) -> int:
     effective = apply_overlay(spec, overlay)
     errors = []
+    seen_sdk_names: dict[tuple[tuple[str, ...], str], str] = {}
     count = 0
     for path, path_item in effective.get("paths", {}).items():
         require(isinstance(path_item, dict) and "$ref" not in path_item, "Referenced path items require coverage review")
@@ -128,11 +154,19 @@ def check(spec: dict, overlay: dict) -> int:
             require(isinstance(operation, dict), f"Invalid operation: {label}")
             group = operation.get("x-fern-sdk-group-name")
             names = [group] if isinstance(group, str) else group
-            if not (isinstance(names, list) and names and all(isinstance(n, str) and n.strip() for n in names)):
+            group_ok = isinstance(names, list) and bool(names) and all(isinstance(n, str) and n.strip() for n in names)
+            if not group_ok:
                 errors.append(f"{label}: missing explicit SDK group name")
             name = operation.get("x-fern-sdk-method-name")
-            if not isinstance(name, str) or not name.strip():
+            name_ok = isinstance(name, str) and bool(name.strip())
+            if not name_ok:
                 errors.append(f"{label}: missing explicit SDK method name")
+            if group_ok and name_ok:
+                key = (tuple(names), name)
+                if key in seen_sdk_names:
+                    errors.append(f"{label}: duplicate SDK name {'.'.join(names)}.{name} (already used by {seen_sdk_names[key]})")
+                else:
+                    seen_sdk_names[key] = label
             for body in resolve(effective, operation.get("requestBody", {})):
                 for media, definition in body.get("content", {}).items():
                     for schema in resolve(effective, definition.get("schema", {})):

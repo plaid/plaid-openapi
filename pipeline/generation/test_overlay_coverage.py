@@ -81,12 +81,52 @@ class CoverageTests(unittest.TestCase):
     def test_shared_schema_and_wildcard_removal(self):
         spec, overlay = fixture()
         spec["paths"]["/accounts/new"] = deepcopy(spec["paths"]["/accounts/get"])
-        overlay["actions"][0]["target"] = "$.paths[*].post"
+        spec["paths"]["/accounts/new"]["post"]["x-fern-sdk-group-name"] = ["accounts"]
+        spec["paths"]["/accounts/new"]["post"]["x-fern-sdk-method-name"] = "new"
         self.assertEqual(coverage.check(spec, overlay), 2)
+
+    def test_inline_spec_names_and_key_filter_credential_removal(self):
+        spec, _ = fixture()
+        spec["paths"]["/accounts/get"]["post"]["x-fern-sdk-group-name"] = ["accounts"]
+        spec["paths"]["/accounts/get"]["post"]["x-fern-sdk-method-name"] = "get"
+        spec["components"]["requestBodies"]["Input"]["content"]["application/json"]["schema"]["$ref"] = "#/components/schemas/AccountsGetRequest"
+        spec["components"]["schemas"]["AccountsGetRequest"] = spec["components"]["schemas"].pop("Input")
+        spec["components"]["schemas"]["AccountsGetResponse"] = {
+            "properties": {"client_id": {"type": "string"}, "secret": {"type": "string"}}
+        }
+        spec["components"]["schemas"]["LegacyUnusedRequest"] = {
+            "properties": {"client_id": {"type": "string"}, "secret": {"type": "string"}}
+        }
+        overlay = {"overlay": "1.0.0", "actions": [
+            {"target": "$.components.schemas[?(/Request$/.test(@property) && !/^LegacyUnusedRequest$/.test(@property))].properties.client_id", "remove": True},
+            {"target": "$.components.schemas[?(/Request$/.test(@property) && !/^LegacyUnusedRequest$/.test(@property))].properties.secret", "remove": True},
+        ]}
+        self.assertEqual(coverage.check(spec, overlay), 1)
+        effective = coverage.apply_overlay(spec, overlay)
+        self.assertIn("client_id", effective["components"]["schemas"]["AccountsGetResponse"]["properties"])
+        self.assertIn("client_id", effective["components"]["schemas"]["LegacyUnusedRequest"]["properties"])
+
+    def test_duplicate_sdk_name_rejected(self):
+        spec, overlay = fixture()
+        spec["paths"]["/accounts/new"] = deepcopy(spec["paths"]["/accounts/get"])
+        overlay["actions"][0]["target"] = "$.paths[*].post"
+        with self.assertRaisesRegex(PipelineError, "duplicate SDK name accounts.get"):
+            coverage.check(spec, overlay)
+
+    def test_overlay_update_replaces_existing_inline_group_list(self):
+        spec, overlay = fixture()
+        spec["paths"]["/accounts/get"]["post"]["x-fern-sdk-group-name"] = ["accounts"]
+        spec["paths"]["/accounts/get"]["post"]["x-fern-sdk-method-name"] = "get"
+        effective = coverage.apply_overlay(spec, overlay)
+        self.assertEqual(effective["paths"]["/accounts/get"]["post"]["x-fern-sdk-group-name"], ["accounts"])
 
     def test_unknown_selector_and_external_reference_stop_for_review(self):
         spec, overlay = fixture()
         overlay["actions"][0]["target"] = "$..post"
+        with self.assertRaisesRegex(PipelineError, "Unsupported overlay target"):
+            coverage.check(spec, overlay)
+        spec, overlay = fixture()
+        overlay["actions"][0]["target"] = "$.paths[?(@.post)].post"
         with self.assertRaisesRegex(PipelineError, "Unsupported overlay target"):
             coverage.check(spec, overlay)
         spec, overlay = fixture()

@@ -25,10 +25,13 @@ pins in `pipeline/generation/settings.json`. The public module is
 `v`. Preserve the `Plaid-Version` header and disabled automatic retries when
 updating configuration, unless a behavior change is explicitly reviewed.
 
-When adding an operation to the spec, update its sub-client/method naming and
-pagination where needed. The overlay strips legacy request-body credentials
-because the new client supplies them through client options. Never put real
-credentials, private endpoints, or unpublished API definitions in these files.
+When adding an operation to the spec, set `x-fern-sdk-group-name` and
+`x-fern-sdk-method-name` directly on the operation in the OpenAPI spec, and
+add pagination to `openapi-overlay.yml` only when
+needed. The overlay strips legacy request-body `client_id` and `secret`
+properties and example values automatically via pattern selectors because the
+new client supplies them through client options. Never put real credentials,
+private endpoints, or unpublished API definitions in these files.
 
 Configuration changes alone do not authorize a release. Publication stays off
 until the repository controls and hosted rehearsal in `../SDK_AUTOMATION.md`
