@@ -119,6 +119,13 @@ def resolve(document: dict, value: dict, seen: frozenset[str] = frozenset()):
             yield from resolve(document, branch, seen)
 
 
+def _valid_group_name(raw) -> list[str] | None:
+    names = [raw] if isinstance(raw, str) else raw
+    if isinstance(names, list) and names and all(isinstance(n, str) and n.strip() for n in names):
+        return names
+    return None
+
+
 def coverage_errors(spec: dict, overlay: dict) -> tuple[int, list[str]]:
     effective = apply_overlay(spec, overlay)
     errors = []
@@ -132,9 +139,8 @@ def coverage_errors(spec: dict, overlay: dict) -> tuple[int, list[str]]:
             count += 1
             label = f"{method.upper()} {path}"
             require(isinstance(operation, dict), f"Invalid operation: {label}")
-            group = operation.get("x-fern-sdk-group-name")
-            names = [group] if isinstance(group, str) else group
-            group_ok = isinstance(names, list) and bool(names) and all(isinstance(n, str) and n.strip() for n in names)
+            names = _valid_group_name(operation.get("x-fern-sdk-group-name"))
+            group_ok = names is not None
             if not group_ok:
                 errors.append(f"{label}: missing explicit SDK group name")
             name = operation.get("x-fern-sdk-method-name")
@@ -280,15 +286,20 @@ def fix(spec_data: bytes, overlay_text: str) -> tuple[str, list[str]]:
     """Return the overlay with missing names and credential removals added, plus the names to review."""
     spec, overlay = load(spec_data), load(overlay_text.encode())
     effective = apply_overlay(spec, overlay)
-    named = {path: ([operation["x-fern-sdk-group-name"]] if isinstance(operation["x-fern-sdk-group-name"], str) else operation["x-fern-sdk-group-name"],
-                    operation["x-fern-sdk-method-name"])
-             for path, item in effective.get("paths", {}).items()
-             for method, operation in item.items()
-             if method in METHODS and isinstance(operation, dict)
-             and operation.get("x-fern-sdk-group-name") and operation.get("x-fern-sdk-method-name")}
+    named: dict[str, tuple[list[str], str]] = {}
+    for path, item in sorted(effective.get("paths", {}).items()):
+        if not isinstance(item, dict):
+            continue
+        for method, operation in sorted(item.items()):
+            if method not in METHODS or not isinstance(operation, dict):
+                continue
+            group_names = _valid_group_name(operation.get("x-fern-sdk-group-name"))
+            method_name = operation.get("x-fern-sdk-method-name")
+            if group_names is not None and isinstance(method_name, str) and method_name.strip():
+                named[path] = (group_names, method_name)
     blocks, suggested = action_blocks(overlay_text), []
     for path, item in sorted(effective.get("paths", {}).items()):
-        for method, operation in item.items():
+        for method, operation in sorted(item.items()):
             if method not in METHODS or not isinstance(operation, dict):
                 continue
             if not (operation.get("x-fern-sdk-group-name") or operation.get("x-fern-sdk-method-name")):

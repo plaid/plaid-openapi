@@ -150,6 +150,12 @@ class CoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(PipelineError, "added by hand:\nPOST /accounts/get .*secret"):
             coverage.fix(json.dumps(spec).encode(), yaml_text(overlay))
 
+    def test_fix_rejects_malformed_group_with_pipeline_error(self):
+        spec, overlay = fixture()
+        spec["paths"]["/accounts/new"] = {"post": {"x-fern-sdk-group-name": [123], "x-fern-sdk-method-name": "new"}}
+        with self.assertRaisesRegex(PipelineError, "POST /accounts/new: missing explicit SDK group name"):
+            coverage.fix(json.dumps(spec).encode(), yaml_text(overlay))
+
     def test_fix_quotes_targets_with_spaces_and_handles_no_trailing_newline(self):
         spec, overlay = fixture()
         spec["paths"]["/accounts/balance/get"] = {"post": {"requestBody": {"content": {"application/json": {
