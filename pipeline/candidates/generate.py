@@ -47,11 +47,13 @@ def published_version(language):
 
 
 def generation_inputs_changed(source_dir, prev_commit, language, group, cli_version, rules, sdk_metadata):
-    """Return True if generator, CLI, or language config changed since prev_commit.
+    """Return True if generator, CLI, language config, or (for Go) overlay changed since prev_commit.
 
     Non-API generation input changes (CLI, generator, generators.yml, policy.json)
-    force human review (breaking=True). Overlay changes are compared directly by
-    fern diff (and Go apidiff) against the previous commit's spec + overlay.
+    force human review (breaking=True). For Node/Ruby/Python/Java, overlay changes
+    are evaluated directly by fern diff against the previous commit's spec + overlay.
+    Go relies on Go apidiff (exported signatures only, not runtime pagination/wire
+    overlay changes), so overlay edits still force human review for Go.
     """
     if sdk_metadata.get("cliVersion") != cli_version:
         return True
@@ -69,6 +71,8 @@ def generation_inputs_changed(source_dir, prev_commit, language, group, cli_vers
         prev_cfg.pop("version", None)
         curr_cfg.pop("version", None)
         if prev_cfg != curr_cfg:
+            return True
+        if git(source_dir, "show", f"{prev_commit}:fern/openapi-overlay.yml") != (source_dir / "fern/openapi-overlay.yml").read_bytes():
             return True
     else:
         if git(source_dir, "show", f"{prev_commit}:{rel_path}") != (source_dir / rel_path).read_bytes():

@@ -49,7 +49,9 @@ jobs:
           cp 2020-09-14.yml /tmp/head-spec.yaml
           cp fern/openapi-overlay.yml /tmp/head-overlay.yaml
           git show "$BASE_SHA:2020-09-14.yml" > 2020-09-14.yml
-          git show "$BASE_SHA:fern/openapi-overlay.yml" > fern/openapi-overlay.yml
+          if git cat-file -e "$BASE_SHA:fern/openapi-overlay.yml" 2>/dev/null; then
+            git show "$BASE_SHA:fern/openapi-overlay.yml" > fern/openapi-overlay.yml
+          fi
           fern ir /tmp/base-ir.json
           cp /tmp/head-spec.yaml 2020-09-14.yml
           cp /tmp/head-overlay.yaml fern/openapi-overlay.yml

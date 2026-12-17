@@ -18,7 +18,8 @@ AUTH_FIELDS = {"client_id", "secret"}
 TOKEN = re.compile(r"\.([A-Za-z_][A-Za-z0-9_-]*)|\['([^'\\]*)'\]|\[\*\]")
 FIX_COMMAND = "python3 pipeline/generation/overlay_coverage.py --fix"
 NAME_TARGET = re.compile(r"\$\.paths\['([^']+)'\]\.([a-z]+)")
-SCHEMA_CREDENTIAL_TARGET = re.compile(r"\$\.components\.schemas\.([A-Za-z0-9_]+)\.properties\.(client_id|secret)")
+SCHEMA_CREDENTIAL_TARGET = re.compile(r"\$\.components\.schemas(?:\.([A-Za-z_][A-Za-z0-9_-]*)|\['([^'\\]*)'\])\.properties\.(client_id|secret)")
+SIMPLE_MEMBER = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
 EXAMPLE_CREDENTIAL_TARGET = re.compile(r"\$\.paths\['[^']+'\]\.[a-z]+\.requestBody\.content\['[^']+'\]\.examples\['[^']+'\]\.value\.(client_id|secret)")
 
 
@@ -169,6 +170,19 @@ def validate(spec: bytes, overlay: bytes) -> int:
     return check(load(spec), load(overlay))
 
 
+def _safe_bracket_key(value: str) -> bool:
+    """Return True when value can be safely embedded in a single-quoted JSONPath member."""
+    return isinstance(value, str) and "'" not in value and "\\" not in value and not any(c in value for c in ("\n", "\r"))
+
+
+def _format_target_line(target: str) -> str:
+    """Format a YAML target scalar, quoting when whitespace or YAML indicators appear."""
+    if any(ch in target for ch in (" ", "\t", ":", "#", '"')):
+        escaped = target.replace('\\', '\\\\').replace('"', '\\"')
+        return f'  - target: "{escaped}"\n'
+    return f"  - target: {target}\n"
+
+
 def credential_locations(effective: dict, path: str, method: str, operation: dict):
     """Yield (overlay target, credential) pairs a mechanical removal can fix."""
     body = operation.get("requestBody", {})
@@ -181,9 +195,16 @@ def credential_locations(effective: dict, path: str, method: str, operation: dic
         if isinstance(schema, dict):
             ref = schema.get("$ref", "")
             if ref.startswith("#/components/schemas/") and "/" not in ref[len("#/components/schemas/"):]:
-                location = f"$.components.schemas.{ref.rsplit('/', 1)[1]}"
-                resolved = reference(effective, ref)
-            elif "$ref" not in schema:
+                schema_name = ref.rsplit("/", 1)[1]
+                if SIMPLE_MEMBER.fullmatch(schema_name):
+                    location = f"$.components.schemas.{schema_name}"
+                    resolved = reference(effective, ref)
+                elif _safe_bracket_key(schema_name):
+                    location = f"$.components.schemas['{schema_name}']"
+                    resolved = reference(effective, ref)
+                else:
+                    resolved = {}
+            elif "$ref" not in schema and _safe_bracket_key(path) and _safe_bracket_key(media):
                 location = f"$.paths['{path}'].{method}.requestBody.content['{media}'].schema"
                 resolved = schema
             else:
@@ -192,7 +213,7 @@ def credential_locations(effective: dict, path: str, method: str, operation: dic
                 yield f"{location}.properties.{field}", field
         for ex_name, ex_def in (definition.get("examples") or {}).items():
             val = ex_def.get("value") if isinstance(ex_def, dict) else None
-            if isinstance(val, dict):
+            if isinstance(val, dict) and _safe_bracket_key(path) and _safe_bracket_key(media) and _safe_bracket_key(ex_name):
                 for field in sorted(AUTH_FIELDS & set(val)):
                     yield f"$.paths['{path}'].{method}.requestBody.content['{media}'].examples['{ex_name}'].value.{field}", field
 
@@ -229,8 +250,18 @@ def suggest_name(path: str, named: dict[str, tuple[list[str], str]]) -> tuple[li
 
 def action_blocks(text: str) -> list[tuple[str, str]]:
     blocks = re.split(r"(?m)^(?=  - target: )", text)
-    return [(re.match(r"  - target: (\S+)", block)[1] if block.startswith("  - target: ") else "", block)
-            for block in blocks]
+    parsed = []
+    for block in blocks:
+        if block.startswith("  - target: "):
+            raw_line = block.splitlines()[0][len("  - target: "):].strip()
+            if len(raw_line) >= 2 and raw_line[0] == '"' and raw_line[-1] == '"':
+                target = raw_line[1:-1].replace('\\"', '"').replace('\\\\', '\\')
+            else:
+                target = raw_line
+            parsed.append((target, block))
+        else:
+            parsed.append(("", block))
+    return parsed
 
 
 def insert(blocks: list[tuple[str, str]], target: str, block: str, section: re.Pattern, key) -> None:
@@ -238,7 +269,11 @@ def insert(blocks: list[tuple[str, str]], target: str, block: str, section: re.P
                (section is not NAME_TARGET or "x-fern-sdk-method-name" in text)]
     require(members, f"No existing overlay section for {target}; add it by hand")
     later = [i for i in members if key(blocks[i][0]) > key(target)]
-    blocks.insert(later[0] if later else members[-1] + 1, (target, block))
+    pos = later[0] if later else members[-1] + 1
+    if pos > 0 and blocks[pos - 1][1] and not blocks[pos - 1][1].endswith("\n"):
+        prev_target, prev_text = blocks[pos - 1]
+        blocks[pos - 1] = (prev_target, prev_text + "\n")
+    blocks.insert(pos, (target, block))
 
 
 def fix(spec_data: bytes, overlay_text: str) -> tuple[str, list[str]]:
@@ -262,7 +297,7 @@ def fix(spec_data: bytes, overlay_text: str) -> tuple[str, list[str]]:
                     group, method_name = name
                     target = f"$.paths['{path}'].{method}"
                     entries = "".join(f"        - {g}\n" for g in group)
-                    insert(blocks, target, f"  - target: {target}\n    update:\n      x-fern-sdk-group-name:\n"
+                    insert(blocks, target, f"{_format_target_line(target)}    update:\n      x-fern-sdk-group-name:\n"
                            f"{entries}      x-fern-sdk-method-name: {method_name}\n", NAME_TARGET, lambda t: t)
                     suggested.append(f"{method.upper()} {path}: {'.'.join(group)}.{method_name}")
             for target, _ in credential_locations(effective, path, method, operation):
@@ -273,7 +308,7 @@ def fix(spec_data: bytes, overlay_text: str) -> tuple[str, list[str]]:
                         section = SCHEMA_CREDENTIAL_TARGET
                     else:
                         section = re.compile(r".*\.properties\.(client_id|secret)")
-                    insert(blocks, target, f"  - target: {target}\n    remove: true\n", section, lambda t: t)
+                    insert(blocks, target, f"{_format_target_line(target)}    remove: true\n", section, lambda t: t)
     result = "".join(block for _, block in blocks)
     _, errors = coverage_errors(spec, load(result.encode()))
     require(not errors, "These overlay entries need to be added by hand:\n" + "\n".join(errors))

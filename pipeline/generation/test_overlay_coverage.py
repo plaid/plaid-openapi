@@ -150,6 +150,24 @@ class CoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(PipelineError, "added by hand:\nPOST /accounts/get .*secret"):
             coverage.fix(json.dumps(spec).encode(), yaml_text(overlay))
 
+    def test_fix_quotes_targets_with_spaces_and_handles_no_trailing_newline(self):
+        spec, overlay = fixture()
+        spec["paths"]["/accounts/balance/get"] = {"post": {"requestBody": {"content": {"application/json": {
+            "schema": {"$ref": "#/components/schemas/Balance"},
+            "examples": {"my example": {"value": {"client_id": "id", "account_id": "a"}}}}}}}}
+        spec["components"]["schemas"]["Balance"] = {"properties": {"client_id": {"type": "string"}}}
+        overlay["actions"].append({
+            "target": "$.paths['/accounts/get'].post.requestBody.content['application/json'].examples['example-1'].value.client_id",
+            "remove": True,
+        })
+        no_trailing_nl = yaml_text(overlay).rstrip("\n")
+        text, suggested = coverage.fix(json.dumps(spec).encode(), no_trailing_nl)
+        self.assertEqual(suggested, ["POST /accounts/balance/get: accounts.getBalance"])
+        self.assertIn('  - target: "$.paths[\'/accounts/balance/get\'].post.requestBody.content[\'application/json\'].examples[\'my example\'].value.client_id"', text)
+        fixed = coverage.load(text.encode())
+        self.assertEqual(coverage.check(spec, fixed), 2)
+        self.assertEqual(coverage.fix(json.dumps(spec).encode(), text), (text, []))
+
     def test_failure_names_the_fix_command(self):
         spec, overlay = fixture()
         spec["paths"]["/accounts/new"] = deepcopy(spec["paths"]["/accounts/get"])

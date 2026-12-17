@@ -400,6 +400,14 @@ class BreakingDetectionTests(unittest.TestCase):
         self.assertTrue(candidate_generate.generation_inputs_changed(
             self.source, prev, "go", "go-sdk", "5.193.2", go_policy, meta,
         ))
+        # Reset settings and verify Go still treats overlay edits as breaking (apidiff checks signatures only).
+        settings_path.write_text(json.dumps({"cli_version": "5.193.2", "go_floor": "1.21.13"}))
+        (self.source / "fern/openapi-overlay.yml").write_text("overlay: 1.0.0\nactions: [changed]\n")
+        git(self.source, "add", str(settings_path), "fern/openapi-overlay.yml")
+        git(self.source, "commit", "-qm", "edit overlay for go")
+        self.assertTrue(candidate_generate.generation_inputs_changed(
+            self.source, prev, "go", "go-sdk", "5.193.2", go_policy, meta,
+        ))
 
     def _enum_ir(self, values, *, name="WebhookCode", type_id="type_sandbox:WebhookCode",
                  default=None, availability=None, forward_compatible=None, value_availability=None):
