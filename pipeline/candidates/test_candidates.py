@@ -277,6 +277,8 @@ class BreakingDetectionTests(unittest.TestCase):
         self.gen_work = self.work / "gen"
         self.gen_work.mkdir()
         (self.gen_work / "2020-09-14.yml").write_text("openapi: 3.0.0\ninfo:\n  version: 1.0.1\n")
+        (self.gen_work / "fern").mkdir()
+        (self.gen_work / "fern/openapi-overlay.yml").write_text("overlay: 1.0.0\nactions: []\n")
 
     def run_is_breaking(self, *, base_version="54.0.0", next_version="54.1.0", diff_rc=0, rules=None, cli="5.134.0"):
         calls = []
@@ -318,13 +320,32 @@ class BreakingDetectionTests(unittest.TestCase):
         breaking, _ = self.run_is_breaking(diff_rc=0)
         self.assertFalse(breaking)
 
-    def test_overlay_change_forces_breaking_without_running_fern_diff(self):
-        (self.source / "fern/openapi-overlay.yml").write_text("overlay: 1.0.0\nactions: [changed]\n")
+    def test_overlay_change_is_evaluated_by_fern_diff_with_prev_overlay(self):
+        new_overlay = "overlay: 1.0.0\nactions: [{target: '$.paths[\"/new\"].post'}]\n"
+        (self.source / "fern/openapi-overlay.yml").write_text(new_overlay)
+        (self.gen_work / "fern/openapi-overlay.yml").write_text(new_overlay)
         git(self.source, "add", "fern/openapi-overlay.yml")
         git(self.source, "commit", "-qm", "overlay edit")
-        breaking, calls = self.run_is_breaking(diff_rc=0)
-        self.assertTrue(breaking)
-        self.assertFalse(any(len(c) >= 3 and c[2] == "diff" for c in calls))
+        seen_overlays = []
+        real_run = subprocess.run
+
+        def fake_run(cmd, *args, **kwargs):
+            if len(cmd) >= 3 and cmd[2] == "ir":
+                seen_overlays.append((self.gen_work / "fern/openapi-overlay.yml").read_text())
+                Path(cmd[3]).write_text("{}")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if len(cmd) >= 3 and cmd[2] == "diff":
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return real_run(cmd, *args, **kwargs)
+
+        with patch.object(candidate_generate.subprocess, "run", side_effect=fake_run):
+            breaking = candidate_generate.is_breaking_candidate(
+                self.source, self.gen_work, "ruby", "ruby-sdk", "54.0.0", "54.1.0",
+                self.prev_commit, "5.134.0", self.rules, self.sdk_metadata, {},
+            )
+        self.assertFalse(breaking)
+        self.assertEqual(seen_overlays, [new_overlay, "overlay: 1.0.0\nactions: []\n"])
+        self.assertEqual((self.gen_work / "fern/openapi-overlay.yml").read_text(), new_overlay)
 
     def test_cli_version_change_forces_breaking(self):
         (self.source / "fern/fern.config.json").write_text(json.dumps({"organization": "plaid", "version": "5.135.0"}))
