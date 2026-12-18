@@ -47,10 +47,13 @@ def published_version(language):
 
 
 def generation_inputs_changed(source_dir, prev_commit, language, group, cli_version, rules, sdk_metadata):
-    """Return True if generator, CLI, overlay, or language config changed since prev_commit.
+    """Return True if generator, CLI, language config, or (for Go) overlay changed since prev_commit.
 
-    fern diff only compares 2020-09-14.yml, so non-spec generation input changes must
-    force human review (breaking=True) rather than auto-merging.
+    Non-API generation input changes (CLI, generator, generators.yml, policy.json)
+    force human review (breaking=True). For Node/Ruby/Python/Java, overlay changes
+    are evaluated directly by fern diff against the previous commit's spec + overlay.
+    Go relies on Go apidiff (exported signatures only, not runtime pagination/wire
+    overlay changes), so overlay edits still force human review for Go.
     """
     if sdk_metadata.get("cliVersion") != cli_version:
         return True
@@ -59,19 +62,20 @@ def generation_inputs_changed(source_dir, prev_commit, language, group, cli_vers
     if sdk_metadata.get("generatorVersion") != rules["generator_version"]:
         return True
 
-    for rel_path in ("fern/fern.config.json", "fern/openapi-overlay.yml"):
-        if language == "go" and rel_path == "fern/fern.config.json":
-            # Go pins its own CLI version in pipeline/generation/settings.json; only check
-            # shared non-version settings from fern/fern.config.json.
-            prev_cfg = json.loads(git(source_dir, "show", f"{prev_commit}:{rel_path}").decode("utf-8"))
-            curr_cfg = json.loads((source_dir / rel_path).read_text(encoding="utf-8"))
-            prev_cfg.pop("version", None)
-            curr_cfg.pop("version", None)
-            if prev_cfg != curr_cfg:
-                return True
-            continue
-        prev_bytes = git(source_dir, "show", f"{prev_commit}:{rel_path}")
-        if prev_bytes != (source_dir / rel_path).read_bytes():
+    rel_path = "fern/fern.config.json"
+    if language == "go":
+        # Go pins its own CLI version in pipeline/generation/settings.json; only check
+        # shared non-version settings from fern/fern.config.json.
+        prev_cfg = json.loads(git(source_dir, "show", f"{prev_commit}:{rel_path}").decode("utf-8"))
+        curr_cfg = json.loads((source_dir / rel_path).read_text(encoding="utf-8"))
+        prev_cfg.pop("version", None)
+        curr_cfg.pop("version", None)
+        if prev_cfg != curr_cfg:
+            return True
+        if git(source_dir, "show", f"{prev_commit}:fern/openapi-overlay.yml") != (source_dir / "fern/openapi-overlay.yml").read_bytes():
+            return True
+    else:
+        if git(source_dir, "show", f"{prev_commit}:{rel_path}") != (source_dir / rel_path).read_bytes():
             return True
 
     prev_gen = yaml.safe_load(git(source_dir, "show", f"{prev_commit}:fern/generators.yml").decode("utf-8"))
@@ -232,15 +236,19 @@ def is_breaking_candidate(source_dir, work, language, group, base_version, next_
             print(f"Generation inputs changed since {prev_source_commit[:8]}; marking candidate as breaking")
             return True
         prev_spec = git(source_dir, "show", f"{prev_source_commit}:2020-09-14.yml")
+        prev_overlay = git(source_dir, "show", f"{prev_source_commit}:fern/openapi-overlay.yml")
         head_ir = work / "head-ir.json"
         base_ir = work / "base-ir.json"
         subprocess.run(["node", str(work / "fern-cli.cjs"), "ir", str(head_ir)], cwd=work, check=True, env=cli_env)
         head_spec = (work / "2020-09-14.yml").read_bytes()
+        head_overlay = (work / "fern/openapi-overlay.yml").read_bytes()
         try:
             (work / "2020-09-14.yml").write_bytes(prev_spec)
+            (work / "fern/openapi-overlay.yml").write_bytes(prev_overlay)
             subprocess.run(["node", str(work / "fern-cli.cjs"), "ir", str(base_ir)], cwd=work, check=True, env=cli_env)
         finally:
             (work / "2020-09-14.yml").write_bytes(head_spec)
+            (work / "fern/openapi-overlay.yml").write_bytes(head_overlay)
         diff_res = subprocess.run(["node", str(work / "fern-cli.cjs"), "diff", "--from", str(base_ir), "--to", str(head_ir)],
                                   cwd=work, env=cli_env, capture_output=True, text=True)
         if diff_res.returncode == 0:
