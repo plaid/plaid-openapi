@@ -37,6 +37,7 @@ def build_go_candidate(
     source_commit: str,
     *,
     breaking_from_inputs: bool,
+    auto_major: bool = False,
 ) -> dict:
     values = go_gen.settings()
     spec_bytes = (source / "2020-09-14.yml").read_bytes()
@@ -77,7 +78,18 @@ def build_go_candidate(
             )
             apidiff_breaking = bool(changes.strip())
             if apidiff_breaking:
-                print("Go apidiff detected breaking changes; marking candidate as breaking")
+                if auto_major:
+                    next_major = current_major + 1
+                    next_version = f"{next_major}.0.0"
+                    module = f"github.com/plaid/plaid-go/v{next_major}"
+                    print(f"Go apidiff detected breaking changes; auto-selecting major version v{next_version}")
+                    # Restore sdk cleanly to base_sha, rewrite module to v{next_major}, and regenerate.
+                    gen_common.git(sdk, "reset", "--hard", base_sha)
+                    gen_common.git(sdk, "clean", "-fdx")
+                    go_gen.rewrite_module(sdk, current_major, next_major)
+                    go_gen.generate_candidate(sdk, spec_bytes, next_version, values, work / "major-candidate")
+                else:
+                    print("Go apidiff detected breaking changes; marking candidate as breaking")
             else:
                 print("Go apidiff against SDK base: breaking=False")
 
@@ -106,6 +118,7 @@ def build_go_candidate(
     gen_common.archive_sdk(sdk, archive)
     return {
         "breaking": bool(breaking_from_inputs or apidiff_breaking),
+        "version": next_version,
         "package": str(archive),
     }
 
@@ -117,6 +130,7 @@ def main() -> None:
     next_version = os.environ["CANDIDATE_VERSION"]
     source_commit = os.environ["SOURCE_COMMIT"]
     breaking_from_inputs = os.environ.get("GO_INPUTS_BREAKING", "true").lower() == "true"
+    auto_major = os.environ.get("AUTO_MAJOR", "false").lower() == "true"
     result = build_go_candidate(
         sdk,
         source,
@@ -124,6 +138,7 @@ def main() -> None:
         next_version,
         source_commit,
         breaking_from_inputs=breaking_from_inputs,
+        auto_major=auto_major,
     )
     result_path = os.environ.get("GO_RESULT_PATH")
     if result_path:

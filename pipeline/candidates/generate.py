@@ -227,14 +227,20 @@ def fern_diff_only_additive_enums(diff_output, base_ir_path, head_ir_path):
     )
 
 
-def is_breaking_candidate(source_dir, work, language, group, base_version, next_version,
-                          prev_source_commit, cli_version, rules, sdk_metadata, cli_env):
-    if int(next_version.split(".")[0]) != int(base_version.split(".")[0]) or len(prev_source_commit) != 40:
-        return True
+def detect_breaking_api_change(source_dir, work, language, group,
+                               prev_source_commit, cli_version, rules, sdk_metadata, cli_env):
+    """Return (breaking, api_breaking).
+
+    `api_breaking` is True only when `fern diff` reports an actual incompatible API change
+    (excluding strictly additive enum additions). `breaking` is True when `api_breaking` is
+    True OR when non-spec generation inputs changed / compatibility could not be verified.
+    """
+    if len(prev_source_commit) != 40:
+        return True, False
     try:
         if generation_inputs_changed(source_dir, prev_source_commit, language, group, cli_version, rules, sdk_metadata):
             print(f"Generation inputs changed since {prev_source_commit[:8]}; marking candidate as breaking")
-            return True
+            return True, False
         prev_spec = git(source_dir, "show", f"{prev_source_commit}:2020-09-14.yml")
         prev_overlay = git(source_dir, "show", f"{prev_source_commit}:fern/openapi-overlay.yml")
         head_ir = work / "head-ir.json"
@@ -252,34 +258,47 @@ def is_breaking_candidate(source_dir, work, language, group, base_version, next_
         diff_res = subprocess.run(["node", str(work / "fern-cli.cjs"), "diff", "--from", str(base_ir), "--to", str(head_ir)],
                                   cwd=work, env=cli_env, capture_output=True, text=True)
         if diff_res.returncode == 0:
-            breaking = False
+            api_breaking = False
         elif (diff_res.returncode == 1
               and not (diff_res.stdout or "").strip()
               and fern_diff_only_additive_enums(diff_res.stderr or "", base_ir, head_ir)):
             print(f"fern diff against {prev_source_commit[:8]}: only additive enum values detected; treating as non-breaking")
-            breaking = False
+            api_breaking = False
         else:
-            breaking = True
-        print(f"fern diff against {prev_source_commit[:8]}: breaking={breaking} (exit={diff_res.returncode})")
-        return breaking
+            api_breaking = True
+        print(f"fern diff against {prev_source_commit[:8]}: breaking={api_breaking} (exit={diff_res.returncode})")
+        return api_breaking, api_breaking
     except (subprocess.CalledProcessError, KeyError, OSError, ValueError) as exc:
         print(f"Could not verify non-breaking diff against {prev_source_commit[:8]} ({exc}); marking candidate as breaking")
+        return True, False
+
+
+def is_breaking_candidate(source_dir, work, language, group, base_version, next_version,
+                          prev_source_commit, cli_version, rules, sdk_metadata, cli_env):
+    if int(next_version.split(".")[0]) != int(base_version.split(".")[0]):
         return True
+    breaking, _ = detect_breaking_api_change(
+        source_dir, work, language, group,
+        prev_source_commit, cli_version, rules, sdk_metadata, cli_env,
+    )
+    return breaking
 
 
 def main():
     language, next_version = sys.argv[1:3]
+    explicit_version = bool(next_version)
     rules = policy(language)
     sdk = Path(os.environ["SDK_DIR"]).resolve()
     sdk_metadata = json.loads((sdk / ".fern/metadata.json").read_text())
     base_version = version(sdk_metadata["sdkVersion"].removeprefix("v"))
     prev_source_commit = sdk_metadata.get("originGitCommit", "")
     require(published_version(language) == base_version, "Wait for SDK master and the published package to agree")
-    if not next_version:
-        major, minor, _ = map(int, base_version.split("."))
+    major, minor, _ = map(int, base_version.split("."))
+    if explicit_version:
+        version(next_version)
+        require(tuple(map(int, next_version.split("."))) > tuple(map(int, base_version.split("."))), "Candidate version must advance")
+    else:
         next_version = f"{major}.{minor + 1}.0"
-    version(next_version)
-    require(tuple(map(int, next_version.split("."))) > tuple(map(int, base_version.split("."))), "Candidate version must advance")
     output = Path(os.environ["OUTPUT_DIR"]).resolve()
     output.mkdir()
     source_sha = git(SOURCE_DIR, "rev-parse", "HEAD").decode().strip()
@@ -319,11 +338,15 @@ def main():
                     "SOURCE_COMMIT": source_sha,
                     "OUTPUT_DIR": str(output),
                     "CANDIDATE_VERSION": next_version,
+                    "AUTO_MAJOR": "false" if explicit_version else "true",
                     "GO_INPUTS_BREAKING": "true" if inputs_breaking else "false",
                     "GO_RESULT_PATH": str(result_path),
                 },
             )
-            breaking = bool(json.loads(result_path.read_text(encoding="utf-8"))["breaking"])
+            go_result = json.loads(result_path.read_text(encoding="utf-8"))
+            breaking = bool(go_result["breaking"])
+            next_version = version(go_result["version"])
+            require(tuple(map(int, next_version.split("."))) > tuple(map(int, base_version.split("."))), "Candidate version must advance")
         package = output / rules["package_name"].format(version=next_version)
         require(package.is_file() and not package.is_symlink() and list(output.iterdir()) == [package],
                 "Expected exactly the release package")
@@ -402,12 +425,23 @@ install_cli(Path(sys.argv[1]), {"cli_version": sys.argv[2], "cli_sha256":
         cli_env = {"PATH": os.environ["PATH"], "HOME": str(home), "CI": "true",
                    "DOCKER_HOST": os.environ.get("DOCKER_HOST", "unix:///var/run/docker.sock")}
         # Detect breaking API changes against the SDK's previous OpenAPI commit using fern diff.
+        # When no explicit version was requested, an actual incompatible API change automatically
+        # advances to the next major (M+1).0.0 so breaking releases do not need manual re-dispatch.
         # Non-breaking minor candidates are eligible for auto-merge; breaking or major candidates
         # open as drafts for human review.
-        breaking = is_breaking_candidate(
-            SOURCE_DIR, work, language, group, base_version, next_version,
-            prev_source_commit, cli, rules, sdk_metadata, cli_env,
-        )
+        if explicit_version:
+            breaking = is_breaking_candidate(
+                SOURCE_DIR, work, language, group, base_version, next_version,
+                prev_source_commit, cli, rules, sdk_metadata, cli_env,
+            )
+        else:
+            breaking, api_breaking = detect_breaking_api_change(
+                SOURCE_DIR, work, language, group,
+                prev_source_commit, cli, rules, sdk_metadata, cli_env,
+            )
+            if api_breaking:
+                next_version = f"{major + 1}.0.0"
+                print(f"Auto-selecting major version {next_version} for {language} due to breaking API diff")
         fern_cmd = ["node", str(work / "fern-cli.cjs"), "generate", "--group", group, "--local", "--no-prompt",
                     "--force", "--version", next_version]
         subprocess.run(fern_cmd, cwd=work, check=True, env=cli_env)

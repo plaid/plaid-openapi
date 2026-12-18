@@ -347,6 +347,38 @@ class BreakingDetectionTests(unittest.TestCase):
         self.assertEqual(seen_overlays, [new_overlay, "overlay: 1.0.0\nactions: []\n"])
         self.assertEqual((self.gen_work / "fern/openapi-overlay.yml").read_text(), new_overlay)
 
+    def test_detect_breaking_api_change_distinguishes_api_break_from_input_change(self):
+        # Non-spec generation input change sets breaking=True (requires review) but api_breaking=False (does not auto-bump major).
+        text = (self.source / "fern/generators.yml").read_text().replace("maxRetries: 0", "maxRetries: 2")
+        (self.source / "fern/generators.yml").write_text(text)
+        git(self.source, "add", "fern/generators.yml")
+        git(self.source, "commit", "-qm", "ruby config edit")
+        breaking, api_breaking = candidate_generate.detect_breaking_api_change(
+            self.source, self.gen_work, "ruby", "ruby-sdk",
+            self.prev_commit, "5.134.0", self.rules, self.sdk_metadata, {},
+        )
+        self.assertTrue(breaking)
+        self.assertFalse(api_breaking)
+
+    def test_detect_breaking_api_change_marks_fern_diff_failure_as_api_breaking(self):
+        real_run = subprocess.run
+
+        def fake_run(cmd, *args, **kwargs):
+            if len(cmd) >= 3 and cmd[2] == "ir":
+                Path(cmd[3]).write_text("{}")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            if len(cmd) >= 3 and cmd[2] == "diff":
+                return subprocess.CompletedProcess(cmd, 1, "", 'Object property "foo" was removed.\n')
+            return real_run(cmd, *args, **kwargs)
+
+        with patch.object(candidate_generate.subprocess, "run", side_effect=fake_run):
+            breaking, api_breaking = candidate_generate.detect_breaking_api_change(
+                self.source, self.gen_work, "ruby", "ruby-sdk",
+                self.prev_commit, "5.134.0", self.rules, self.sdk_metadata, {},
+            )
+        self.assertTrue(breaking)
+        self.assertTrue(api_breaking)
+
     def test_cli_version_change_forces_breaking(self):
         (self.source / "fern/fern.config.json").write_text(json.dumps({"organization": "plaid", "version": "5.135.0"}))
         git(self.source, "add", "fern/fern.config.json")
