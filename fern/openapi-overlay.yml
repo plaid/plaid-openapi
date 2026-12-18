@@ -216,6 +216,11 @@ actions:
       x-fern-sdk-group-name:
         - ewa_report
       x-fern-sdk-method-name: get
+  - target: $.paths['/beta/incidents/v1/get'].post
+    update:
+      x-fern-sdk-group-name:
+        - issues
+      x-fern-sdk-method-name: getIncidentsV1
   - target: $.paths['/beta/issues/v1/get'].post
     update:
       x-fern-sdk-group-name:
@@ -1702,6 +1707,16 @@ actions:
       x-fern-sdk-group-name:
         - wallet
       x-fern-sdk-method-name: list
+  - target: $.paths['/wallet/payee/verification/create'].post
+    update:
+      x-fern-sdk-group-name:
+        - wallet
+      x-fern-sdk-method-name: createPayeeVerification
+  - target: $.paths['/wallet/payee/verification/get'].post
+    update:
+      x-fern-sdk-group-name:
+        - wallet
+      x-fern-sdk-method-name: getPayeeVerification
   - target: $.paths['/wallet/transaction/execute'].post
     update:
       x-fern-sdk-group-name:
@@ -2322,6 +2337,10 @@ actions:
   - target: $.components.schemas.BetaEwaReportV1GetRequest.properties.client_id
     remove: true
   - target: $.components.schemas.BetaEwaReportV1GetRequest.properties.secret
+    remove: true
+  - target: $.components.schemas.BetaIncidentsV1GetRequest.properties.client_id
+    remove: true
+  - target: $.components.schemas.BetaIncidentsV1GetRequest.properties.secret
     remove: true
   - target: $.components.schemas.BetaIssuesV1GetRequest.properties.client_id
     remove: true
@@ -3422,6 +3441,14 @@ actions:
   - target: $.components.schemas.WalletListRequest.properties.client_id
     remove: true
   - target: $.components.schemas.WalletListRequest.properties.secret
+    remove: true
+  - target: $.components.schemas.WalletPayeeVerificationCreateRequest.properties.client_id
+    remove: true
+  - target: $.components.schemas.WalletPayeeVerificationCreateRequest.properties.secret
+    remove: true
+  - target: $.components.schemas.WalletPayeeVerificationGetRequest.properties.client_id
+    remove: true
+  - target: $.components.schemas.WalletPayeeVerificationGetRequest.properties.secret
     remove: true
   - target: $.components.schemas.WalletTransactionExecuteRequest.properties.client_id
     remove: true
