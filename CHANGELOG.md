@@ -1,3 +1,18 @@
+### 2020-09-14_1.852.1
+
+- Scope the access-request note on `/transactions/refresh`, `/investments/refresh`, `/processor/transactions/refresh`, and the Recurring Transactions endpoints to Production.
+- Scope the `DECISION_STAGE_NOT_ENABLED` note on Plaid Check reports to Production.
+- Note in `/sandbox/item/fire_webhook` that Investments `DEFAULT_UPDATE` webhooks don't fire on their own in Sandbox.
+- Note that the Sandbox custom user configuration rejects fields not listed in its schema.
+
+### 2020-09-14_1.852.0
+
+- Add `identity_verification` to `UserCustomPassword`, the Sandbox custom user configuration. Saving a custom user with it in Sandbox Studio creates a matching Identity Verification sample identity.
+
+### 2020-09-14_1.851.4
+
+- Remove the notes that `/sandbox/item/fire_webhook` returns `SANDBOX_PRODUCT_NOT_ENABLED` for `RECURRING_TRANSACTIONS_UPDATE` and `SYNC_UPDATES_AVAILABLE` when the client isn't enabled for Recurring Transactions or Transactions. Both products are enabled for every client in Sandbox.
+
 ### 2020-09-14_1.851.3
 
 - Document Servicing V3. `/cra/servicing/subscription/create`, `/cra/servicing/subscription/update`, `/cra/servicing/subscription/get` and `/cra/servicing/subscription/list` now show `PLAID_NETWORK` scope and the `cra_cashflow_insights`, `cra_lend_score`, `cra_lend_score_complete`, `cra_income_complete` and `cra_network_insights` products. `/cra/report/get` now shows the `SERVICING` `decision_stage` and the `ACCOUNT_REVIEW_CREDIT`, `ACCOUNT_REVIEW_NON_CREDIT` and `SECONDARY_INVESTOR` permissible purposes. The `CRA_REPORT_UPDATED` webhook and `/sandbox/cra/servicing/simulate` now point to `/cra/report/get` with `SERVICING` for retrieving a subscription's report.
