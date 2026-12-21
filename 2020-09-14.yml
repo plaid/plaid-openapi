@@ -6,7 +6,7 @@ servers:
   url: https://sandbox.plaid.com
 info:
   title: The Plaid API
-  version: 2020-09-14_1.851.3
+  version: 2020-09-14_1.852.1
   description: The Plaid REST API. Please see https://plaid.com/docs/api for more details.
   contact:
     name: Plaid Developer Team
@@ -5271,7 +5271,7 @@ paths:
 
         As this endpoint triggers a synchronous request for fresh data, latency may be higher than for other Plaid endpoints (typically less than 10 seconds, but occasionally up to 30 seconds or more); if you encounter errors, you may find it necessary to adjust your timeout period when making requests.
 
-        `/transactions/refresh` is offered as an optional add-on to Transactions and has a separate [fee model](https://plaid.com/docs/account/billing/#per-request-flat-fee). To request access to this endpoint, submit a [product access request](https://dashboard.plaid.com/team/products) or contact your Plaid account manager.
+        `/transactions/refresh` is offered as an optional add-on to Transactions and has a separate [fee model](https://plaid.com/docs/account/billing/#per-request-flat-fee). To request Production access, submit a [product access request](https://dashboard.plaid.com/team/products) or contact your Plaid account manager.
       requestBody:
         required: true
         content:
@@ -6116,7 +6116,7 @@ paths:
       description: |-
         The `/transactions/recurring/get` endpoint allows developers to receive a summary of the recurring outflow and inflow streams (expenses and deposits) from a user's checking, savings or credit card accounts. Additionally, Plaid provides key insights about each recurring stream including the category, merchant, last amount, and more. Developers can use these insights to build tools and experiences that help their users better manage cash flow, monitor subscriptions, reduce spend, and stay on track with bill payments.
 
-        This endpoint is offered as an add-on to Transactions. To request access to this endpoint, submit a [product access request](https://dashboard.plaid.com/team/products) or contact your Plaid account manager.
+        This endpoint is offered as an add-on to Transactions. To request Production access, submit a [product access request](https://dashboard.plaid.com/team/products) or contact your Plaid account manager.
 
         This endpoint can only be called on an Item that has already been initialized with Transactions (either during Link, by specifying it in `/link/token/create`; or after Link, by calling `/transactions/get` or `/transactions/sync`).
 
@@ -7105,9 +7105,9 @@ paths:
 
         `PENDING_EXPIRATION`: Fired when an Item's access consent is expiring in 7 days, for Items at institutions in Europe (including the UK). The payload's `consent_expiration_time` is the Item's, or 7 days from the time the webhook is fired if the Item has none.
 
-        `RECURRING_TRANSACTIONS_UPDATE`: Recurring Transactions webhook to be fired for a given Sandbox Item. If your client is not enabled for Recurring Transactions, a `SANDBOX_PRODUCT_NOT_ENABLED` error will result.
+        `RECURRING_TRANSACTIONS_UPDATE`: Recurring Transactions webhook to be fired for a given Sandbox Item.
 
-        `SYNC_UPDATES_AVAILABLE`: Transactions webhook to be fired for a given Sandbox Item.  If your client is not enabled for Transactions, a `SANDBOX_PRODUCT_NOT_ENABLED` error will result.
+        `SYNC_UPDATES_AVAILABLE`: Transactions webhook to be fired for a given Sandbox Item.
 
         `PRODUCT_READY`: Assets webhook to be fired when a given asset report has been successfully generated. If the Item does not support Assets, a `SANDBOX_PRODUCT_NOT_ENABLED` error will result.
 
@@ -7117,7 +7117,7 @@ paths:
 
         `USER_ACCOUNT_REVOKED`: Fired when an end user has revoked access to their account on the Data Provider's portal. This webhook is currently sent only for Chase, PNC, and Truist Items, but may be sent in the future for other financial institutions. Upon receiving this webhook, it is recommended to delete any stored data from Plaid associated with the account or Item.
 
-        Note that this endpoint is provided for developer ease-of-use and is not required for testing webhooks; webhooks will also fire in Sandbox under the same conditions that they would in Production (except for webhooks of type `TRANSFER`).
+        Note that this endpoint is provided for developer ease-of-use and is not required for testing webhooks; webhooks will also fire in Sandbox under the same conditions that they would in Production (except for webhooks of type `TRANSFER`). Investments `DEFAULT_UPDATE` webhooks do not fire in Sandbox, because Sandbox investments data does not change.
       responses:
         "200":
           description: success
@@ -8924,7 +8924,7 @@ paths:
                     next_cursor: eyJkaXJlY3Rpb24iOiJuZXh0Iiwib2Zmc2V0IjoiMTU5NDM
                     request_id: saKrIBuEB9qJZng
       operationId: watchlistScreeningEntityHistoryList
-      description: List all changes to the entity watchlist screening in reverse-chronological order. If the watchlist screening has not been edited, no history will be returned.
+      description: List all changes to the entity watchlist screening in reverse-chronological order.
       requestBody:
         content:
           application/json:
@@ -9371,7 +9371,7 @@ paths:
                     next_cursor: eyJkaXJlY3Rpb24iOiJuZXh0Iiwib2Zmc2V0IjoiMTU5NDM
                     request_id: saKrIBuEB9qJZng
       operationId: watchlistScreeningIndividualHistoryList
-      description: List all changes to the individual watchlist screening in reverse-chronological order. If the watchlist screening has not been edited, no history will be returned.
+      description: List all changes to the individual watchlist screening in reverse-chronological order.
       requestBody:
         content:
           application/json:
@@ -11403,8 +11403,6 @@ paths:
       description: |
         The `/processor/investments/auth/get` endpoint allows you to retrieve information about the account
         authorized by a processor token, including account numbers, account owners, holdings, and data provenance information.
-
-        To receive Investments Auth webhooks for a processor token, set its webhook URL via the [`/processor/token/webhook/update`](https://plaid.com/docs/api/processor-partners/#processortokenwebhookupdate) endpoint.
       externalDocs:
         url: /api/processor-partners/#processorinvestmentsauthget
       operationId: processorInvestmentsAuthGet
@@ -11668,9 +11666,7 @@ paths:
 
         Note that Investments does not have a webhook to indicate when initial transaction data has loaded (unless you use the `async_update` option). Instead, if transactions data is not ready when `/processor/investments/transactions/get` is first called, Plaid will wait for the data. For this reason, calling `/processor/investments/transactions/get` immediately after Link may take up to one to two minutes to return.
 
-        Data returned by the asynchronous investments extraction flow (when `async_update` is set to true) may not be immediately available to `/processor/investments/transactions/get`. To be alerted when the data is ready to be fetched, listen for the `HISTORICAL_UPDATE` webhook. If no investments history is ready when `/processor/investments/transactions/get` is called, it will return a `PRODUCT_NOT_READY` error.
-
-        To receive Investments Transactions webhooks for a processor token, set its webhook URL via the [`/processor/token/webhook/update`](https://plaid.com/docs/api/processor-partners/#processortokenwebhookupdate) endpoint.
+        Data returned by the asynchronous investments extraction flow (when `async_update` is set to true) may not be immediately available to `/processor/investments/transactions/get`. If no investments history is ready when `/processor/investments/transactions/get` is called, it will return a `PRODUCT_NOT_READY` error.
       requestBody:
         required: true
         content:
@@ -12061,7 +12057,7 @@ paths:
 
         As this endpoint triggers a synchronous request for fresh data, latency may be higher than for other Plaid endpoints (typically less than 10 seconds, but occasionally up to 30 seconds or more); if you encounter errors, you may find it necessary to adjust your timeout period when making requests.
 
-        `/processor/transactions/refresh` is offered as an add-on to Transactions and has a separate [fee model](https://plaid.com/docs/account/billing/#per-request-flat-fee). To request access to this endpoint, submit a [product access request](https://dashboard.plaid.com/team/products) or contact your Plaid account manager.
+        `/processor/transactions/refresh` is offered as an add-on to Transactions and has a separate [fee model](https://plaid.com/docs/account/billing/#per-request-flat-fee). To request Production access, submit a [product access request](https://dashboard.plaid.com/team/products) or contact your Plaid account manager.
       requestBody:
         required: true
         content:
@@ -12188,7 +12184,7 @@ paths:
       description: |-
         The `/processor/transactions/recurring/get` endpoint allows developers to receive a summary of the recurring outflow and inflow streams (expenses and deposits) from a user's checking, savings or credit card accounts. Additionally, Plaid provides key insights about each recurring stream including the category, merchant, last amount, and more. Developers can use these insights to build tools and experiences that help their users better manage cash flow, monitor subscriptions, reduce spend, and stay on track with bill payments.
 
-        This endpoint is offered as an add-on to Transactions. To request access to this endpoint, submit a [product access request](https://dashboard.plaid.com/team/products) or contact your Plaid account manager.
+        This endpoint is offered as an add-on to Transactions. To request Production access, submit a [product access request](https://dashboard.plaid.com/team/products) or contact your Plaid account manager.
 
         This endpoint can only be called on a processor token that has already been initialized with Transactions (either during Link, by specifying it in `/link/token/create`; or after Link, by calling `/processor/transactions/get` or `/processor/transactions/sync`). Once all historical transactions have been fetched, call `/processor/transactions/recurring/get` to receive the Recurring Transactions streams and subscribe to the [`RECURRING_TRANSACTIONS_UPDATE`](https://plaid.com/docs/api/products/transactions/#recurring_transactions_update) webhook. To know when historical transactions have been fetched, if you are using `/processor/transactions/sync` listen for the [`SYNC_UPDATES_AVAILABLE`](https://plaid.com/docs/api/products/transactions/#SyncUpdatesAvailableWebhook-historical-update-complete) webhook and check that the `historical_update_complete` field in the payload is `true`. If using `/processor/transactions/get`, listen for the [`HISTORICAL_UPDATE`](https://plaid.com/docs/api/products/transactions/#historical_update) webhook.
 
@@ -14340,7 +14336,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PlaidError'
-      description: Associates Items with a `user_id`. If an Item is already associated with a different `user_id`, calling this endpoint will disassociate it from that User and reassociate it with the target User instead. A single request can associate up to 100 Items.
+      description: Associates Items with a `user_id`. If an Item is already associated with a different `user_id`, calling this endpoint will disassociate it from that User and reassociate it with the target User instead. A single request can associate up to 100 Items. This endpoint must be enabled for your client; contact your account manager to request access.
       requestBody:
         required: true
         content:
@@ -14373,7 +14369,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PlaidError'
       description: |-
-        Removes specific Items associated with a user. It is equivalent to calling `/item/remove` on each Item individually, but supports use cases (such as Plaid Check) where access tokens are not available. All specified Items must belong to the user or the entire operation fails. Similar to `/item/remove`, this deletes Item product data and terminates billing on the Item's products. Once removed, Items cannot be reconnected without going through Link again.
+        Removes specific Items associated with a user. It is equivalent to calling `/item/remove` on each Item individually, but supports use cases (such as Plaid Check) where access tokens are not available. All specified Items must belong to the user or the entire operation fails. Similar to `/item/remove`, this deletes Item product data and terminates billing on the Item's products. Once removed, Items cannot be reconnected without going through Link again. A single request can remove up to 25 Items. This endpoint must be enabled for your client; contact your account manager to request access.
         This endpoint is not intended to remove all data for a user, as it will only remove Items and no other data for the user. If the user has any user-based recurring subscription products (Financial Management, Plaid Protect, or CRA Servicing) and is deleting their account with your product, also call `/user/products/terminate` to end those subscriptions; per-Item billing is already terminated by this endpoint. For a user initiated data deletion request, see the [Consumer Service Center](https://plaid.com/check/consumer-service-center/) to revoke access to data.
       requestBody:
         required: true
@@ -15310,7 +15306,7 @@ paths:
 
         As this endpoint triggers a synchronous request for fresh data, latency may be higher than for other Plaid endpoints (typically less than 10 seconds, but occasionally up to 30 seconds or more); if you encounter errors, you may find it necessary to adjust your timeout period when making requests.
 
-        `/investments/refresh` is offered as an add-on to Investments and has a separate [fee model](https://plaid.com/docs/account/billing/#per-request-flat-fee). To request access to this endpoint, submit a [product access request](https://dashboard.plaid.com/team/products) or contact your Plaid account manager.
+        `/investments/refresh` is offered as an add-on to Investments and has a separate [fee model](https://plaid.com/docs/account/billing/#per-request-flat-fee). To request Production access, submit a [product access request](https://dashboard.plaid.com/team/products) or contact your Plaid account manager.
       requestBody:
         required: true
         content:
@@ -18064,7 +18060,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PlaidError'
-      description: The `/transfer/repayment/list` endpoint fetches repayments matching the given filters. Repayments are returned in reverse-chronological order (most recent first) starting at the given `start_date`.
+      description: The `/transfer/repayment/list` endpoint fetches repayments matching the given filters. Repayments are returned in reverse-chronological order (most recent first).
       requestBody:
         required: true
         content:
@@ -21204,7 +21200,7 @@ paths:
       description: |-
         `/credit/relay/pdf/get` allows third parties to receive a PDF report that was shared with them, using a `relay_token` that was created by the report owner.
 
-        The `/credit/relay/pdf/get` endpoint retrieves the Asset Report in PDF format. Before calling `/credit/relay/pdf/get`, you must first create the Asset Report using `/credit/relay/create` and then wait for the [`PRODUCT_READY`](https://plaid.com/docs/api/products/assets/#product_ready) webhook to fire, indicating that the Report is ready to be retrieved.
+        The `/credit/relay/pdf/get` endpoint retrieves the Asset Report in PDF format. Before a third party can call `/credit/relay/pdf/get`, the report owner must create the Asset Report using `/asset_report/create`, wait for the [`PRODUCT_READY`](https://plaid.com/docs/api/products/assets/#product_ready) webhook to fire, indicating that the Report is ready to be retrieved, and then create a `relay_token` using `/credit/relay/create`.
 
         The response to `/credit/relay/pdf/get` is the PDF binary data. The `request_id` is returned in the `Plaid-Request-ID` header.
 
@@ -22132,7 +22128,7 @@ paths:
       description: |-
         The `/beta/transactions/rules/v1/create` endpoint creates transaction categorization rules.
 
-        Rules will be applied on the Item's transactions returned in `/transactions/get` response.
+        Rules will be applied on the Item's transactions returned in `/transactions/get` and `/transactions/sync` responses.
 
         The product is currently in beta. To request access, contact transactions-feedback@plaid.com.
       requestBody:
@@ -27947,7 +27943,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ItemId'
-          description: An array of `item_id`s to be deleted. All Items for removal must be currently associated with the provided `user_id` or `user_token`. Otherwise, the entire operation will error and no Items will be deleted.
+          description: An array of `item_id`s to be deleted, up to 25. All Items for removal must be currently associated with the provided `user_id` or `user_token`. Otherwise, the entire operation will error and no Items will be deleted.
       required:
       - item_ids
     UserItemsRemoveResponse:
@@ -33948,8 +33944,6 @@ components:
         After receipt of this webhook, the new changes can be fetched for the Item from `/processor/transactions/sync`.
 
         Note that to receive this webhook for an Item, `/processor/transactions/sync` must have been called at least once on that Item. This means that, unlike the `INITIAL_UPDATE` and `HISTORICAL_UPDATE` webhooks, it will not fire immediately upon Item creation. If `/processor/transactions/sync` is called on an Item that was *not* initialized with Transactions, the webhook will fire twice: once the first 30 days of transactions data has been fetched, and a second time when all available historical transactions data has been fetched.
-
-        This webhook will typically not fire in the Sandbox environment, due to the lack of dynamic transactions data.
       type: object
       additionalProperties: true
       properties:
@@ -35990,7 +35984,7 @@ components:
       title: UserCustomPassword
       type: object
       additionalProperties: true
-      description: Custom test accounts are configured with a JSON configuration object formulated according to the schema below. All top level fields are optional. Sending an empty object as a configuration will result in an account configured with random balances and transaction history.
+      description: Custom test accounts are configured with a JSON configuration object formulated according to the schema below. All top level fields are optional. Sending an empty object as a configuration will result in an account configured with random balances and transaction history. Fields not listed in this schema are rejected.
       x-examples: {}
       properties:
         version:
@@ -36016,6 +36010,8 @@ components:
           type: boolean
           default: false
           description: When `true`, the Item behaves like an Item at an institution that requires a one-time passcode (OTP) or other multi-factor authentication at every login, so it can be updated only while the user is present. `/item/get` returns an `update_type` of `user_present_required`. Endpoints that fetch new data from the institution, such as `/transactions/refresh` and `/accounts/balance/get`, return `ITEM_LOGIN_REQUIRED`. If your integration isn't enabled for this kind of institution, they return [`MFA_NOT_SUPPORTED`](https://plaid.com/docs/errors/item/#mfa_not_supported) instead. Endpoints that return data Plaid already has, such as `/transactions/sync` and `/accounts/get`, still work. Defaults to `false`.
+        identity_verification:
+          $ref: '#/components/schemas/UserCustomPasswordIdentityVerification'
         override_accounts:
           type: array
           description: An array of account overrides to configure the accounts for the Item. By default, if no override is specified, transactions and account data will be randomly generated based on the account type and subtype, and other products will have fixed or empty data.
@@ -36046,6 +36042,37 @@ components:
             `"USER_SETUP_REQUIRED"`
         force_product_error:
           $ref: '#/components/schemas/SandboxForceProductError'
+    UserCustomPasswordIdentityVerification:
+      title: UserCustomPasswordIdentityVerification
+      type: object
+      additionalProperties: true
+      description: |-
+        A person for [Identity Verification](https://plaid.com/docs/identity-verification/) to check.
+
+        When you save a custom user with this object in [Sandbox Studio](https://plaid.com/docs/sandbox/studio/), Plaid creates a matching [sample identity](https://plaid.com/docs/identity-verification/testing/#custom-test-users), and Sandbox Data Source checks run against it. Editing or deleting the custom user updates or removes the sample identity. Saving needs a date of birth, phone number, street, city, and country. Passing this configuration as `override_password` doesn't create a sample identity.
+      properties:
+        user:
+          $ref: '#/components/schemas/UserCustomPasswordIdentityVerificationUser'
+      required:
+      - user
+    UserCustomPasswordIdentityVerificationUser:
+      title: UserCustomPasswordIdentityVerificationUser
+      type: object
+      additionalProperties: true
+      description: The person's details, in the same shape as the `user` object in `/identity_verification/create`. `email_address` isn't supported.
+      properties:
+        name:
+          $ref: '#/components/schemas/IdentityVerificationRequestUserName'
+        date_of_birth:
+          $ref: '#/components/schemas/ISO8601Date'
+        phone_number:
+          $ref: '#/components/schemas/IdentityVerificationUserPhoneNumber'
+        address:
+          $ref: '#/components/schemas/UserAddress'
+        id_number:
+          $ref: '#/components/schemas/UserIDNumber'
+      required:
+      - name
     SandboxForceProductError:
       title: SandboxForceProductError
       type: object
@@ -41100,7 +41127,7 @@ components:
 
             If the `interval_unit` is `month`, `interval_execution_day` should be an integer indicating which day of the month to make the transfer on. Integers from 1 to 28 can be used to make a transfer on that day of the month. Negative integers from -1 to -5 can be used to make a transfer relative to the end of the month. To make a transfer on the last day of the month, use -1; to make the transfer on the second-to-last day, use -2, and so on.
 
-            The transfer will be originated on the next available banking day if the designated day is a non banking day.
+            For `ach` and `same-day-ach` recurring transfers, the transfer will be originated on the next available banking day if the designated day is a non banking day. `rtp` recurring transfers are originated on the designated day, including non banking days.
           type: integer
         start_date:
           format: date
@@ -45077,7 +45104,11 @@ components:
 
             `posted` --> `settled`
 
-            `settled` --> `funds_available` (only applicable to ACH debits.)
+            `settled` --> `funds_available` (only applicable to `ach`, `same-day-ach`, and `rfp` debits.)
+
+            `settled` --> `returned`
+
+            `funds_available` --> `returned`
         failure_reason:
           $ref: '#/components/schemas/TransferFailure'
         webhook:
@@ -45116,6 +45147,8 @@ components:
             `refund.posted` --> `refund.returned`
 
             `refund.posted` --> `refund.settled`
+
+            `refund.settled` --> `refund.returned`
 
             `refund.posted` events can only be simulated if the refunded transfer has been transitioned to settled. This mimics the ordering of events in Production.
         failure_reason:
@@ -51731,7 +51764,7 @@ components:
           description: The Item ID associated with the verification.
         user_id:
           type: string
-          description: The user identifier to include in the test webhook. For `USER_INCOME_VERIFICATION` and `USER_INCOME_VERIFICATION_RISK_SIGNALS`, use the `user_id` returned by `/user/create`, which begins with `usr_`. For `INCOME_VERIFICATION` and `INCOME_VERIFICATION_RISK_SIGNALS`, use the legacy webhook `user_id` associated with the user token.
+          description: The user identifier to include in the test webhook. Required for `USER_INCOME_VERIFICATION` and `USER_INCOME_VERIFICATION_RISK_SIGNALS`; for these codes, use the `user_id` returned by `/user/create`, which begins with `usr_`. For `INCOME_VERIFICATION` and `INCOME_VERIFICATION_RISK_SIGNALS`, use the legacy webhook `user_id` associated with the user token.
         webhook:
           type: string
           description: The URL to which the webhook should be sent.
@@ -57836,7 +57869,7 @@ components:
       title: BaseReportWarning
       type: object
       additionalProperties: true
-      description: It is possible for a Base Report to be returned with missing account owner information. In such cases, the Base Report will contain warning data in the response, indicating why obtaining the owner information failed.
+      description: It is possible for a Base Report to be returned with missing account owner or transactions information, or for the user to have an active fraud alert on their Plaid Check consumer report. In such cases, the Base Report will contain warning data in the response, indicating the reason.
       properties:
         warning_type:
           type: string
@@ -58737,7 +58770,7 @@ components:
         `unresolved:` transactions that do not fit into the other three types.
     AccountInsights:
       title: AccountInsights
-      description: This is a container object for all lending-related insights. This field will be returned only for European customers.
+      description: This is a container object for all lending-related insights. This field is returned only if your client is enabled for lending insights (contact your account manager) and the Asset Report includes an Item from a European country.
       type: object
       nullable: true
       additionalProperties: true
@@ -63939,7 +63972,7 @@ components:
           description: |-
             An array of documents submitted to the `documentary_verification` step. Each entry represents one user submission, where each submission will contain both a front and back image, or just a front image, depending on the document type.
 
-            Note: Plaid will automatically let a user submit a new set of document images up to three times if we detect that a previous attempt might have failed due to user error. For example, if the first set of document images are blurry or obscured by glare, the user will be asked to capture their documents again, resulting in at least two separate entries within `documents`. If the overall `documentary_verification` is `failed`, the user has exhausted their retry attempts.
+            Note: If a document submission fails, Plaid will automatically ask the user to capture their documents again, up to a total of three submissions. For example, if the first set of document images are blurry or obscured by glare, the user will be asked to capture their documents again, resulting in at least two separate entries within `documents`. If the overall `documentary_verification` is `failed`, the user won't be asked to submit documents again.
           type: array
           items:
             $ref: '#/components/schemas/DocumentaryVerificationDocument'
@@ -65452,8 +65485,6 @@ components:
         This field must be provided when the retry strategy is `custom` and must be omitted otherwise.
 
         Custom retries override settings in your Plaid Template. For example, if your Plaid Template has `verify_sms` disabled, a custom retry with `verify_sms` enabled will still require the step.
-
-        The `selfie_check` step is currently not supported on the sandbox server. Sandbox requests will silently disable the `selfie_check` step when provided.
       properties:
         verify_sms:
           description: A boolean field specifying whether the new session should require or skip the `verify_sms` step.
@@ -70624,7 +70655,7 @@ components:
         - `BENEFITS.DISABILITY`
         - `RETIREMENT.*` (`RETIREMENT.GOVERNMENT_DERIVED`, `RETIREMENT.PRIVATE_RETIREMENT`, `RETIREMENT.PLAN_DISTRIBUTION`)
 
-        The final list of income categories is generated by adding the `included_categories`, then removing the `excluded_categories`. Priority is given to `excluded_categories` in the case of collisions.
+        When a filter is provided, the default set of categories is not used. The final list of income categories is generated by taking the `included_categories`, then removing the `excluded_categories`. Priority is given to `excluded_categories` in the case of collisions. If the final list is empty, an error is returned.
 
         Filter patterns supported:
         - `*`: All categories
@@ -72995,7 +73026,7 @@ components:
               - `SECONDARY_INVESTOR`
               - `WRITTEN_INSTRUCTION_OTHER`
 
-              If an incompatible `decision_stage` and `consumer_report_permissible_purpose` pairing is requested, an `INVALID_FIELD` error is returned. If your client isn't yet enabled for a given `decision_stage` on a product, a `DECISION_STAGE_NOT_ENABLED` error is returned instead (contact your Plaid account manager to enable it).
+              If an incompatible `decision_stage` and `consumer_report_permissible_purpose` pairing is requested, an `INVALID_FIELD` error is returned. If your client isn't yet enabled for a given `decision_stage` on a product in Production, a `DECISION_STAGE_NOT_ENABLED` error is returned instead (contact your Plaid account manager to enable it).
           x-override-enum-values-shown:
           - PREQUALIFICATION
           - DECISIONING
@@ -73435,7 +73466,7 @@ components:
         - `LEGITIMATE_BUSINESS_NEED_TENANT_SCREENING`
         - `WRITTEN_INSTRUCTION_OTHER`
 
-        If an incompatible `decision_stage` and `consumer_report_permissible_purpose` pairing is requested, an `INVALID_FIELD` error is returned. If your client isn't yet enabled for a given `decision_stage` on a product, a `DECISION_STAGE_NOT_ENABLED` error is returned instead (contact your Plaid account manager to enable it).
+        If an incompatible `decision_stage` and `consumer_report_permissible_purpose` pairing is requested, an `INVALID_FIELD` error is returned. If your client isn't yet enabled for a given `decision_stage` on a product in Production, a `DECISION_STAGE_NOT_ENABLED` error is returned instead (contact your Plaid account manager to enable it).
     CraProductVersion:
       title: CraProductVersion
       type: string
@@ -80720,8 +80751,10 @@ components:
           description: The transaction amount, in USD (e.g. `102.05`)
         user_present:
           type: boolean
-          description: '`true` if the end user is present while initiating the ACH transfer and the endpoint is being called; `false` otherwise (for example, when the ACH transfer is scheduled and the end user is not present, or you call this endpoint after the ACH transfer but before submitting the Nacha file for ACH processing).'
+          description: '`true` if the end user is present while initiating the ACH transfer and the endpoint is being called; `false` otherwise (for example, when the ACH transfer is scheduled and the end user is not present, or you call this endpoint after the ACH transfer but before submitting the Nacha file for ACH processing). This field is not currently used as part of Signal Transaction Score evaluations, but may be used in the future.'
           nullable: true
+          deprecated: true
+          x-hidden-from-docs: true
         client_user_id:
           type: string
           description: A unique ID that identifies the end user in your system. This ID is used to correlate requests by a user with multiple Items. Personally identifiable information, such as an email address or phone number, should not be used in the `client_user_id`.
@@ -81586,7 +81619,7 @@ components:
         balance_to_transaction_amount_ratio:
           type: number
           format: double
-          description: Taking `available_or_current_balance` and dividing it by the transaction amount. Useful to say "10% buffer", for example. This is a convenience function to build Signal Rules upon.
+          description: The account's available balance (or its current balance, if the available balance is null) divided by the transaction amount. Useful to say "10% buffer", for example. This is a convenience function to build Signal Rules upon.
           nullable: true
     StatementsListRequest:
       title: StatementsListRequest
@@ -81767,7 +81800,7 @@ components:
     ProtectModelInputs:
       type: object
       nullable: true
-      description: Inputs required by certain Trust Index models. The `link` field is required for link-session models. Other model families (including cash-advance) are identified by `user` alone and do not use this object.
+      description: Inputs required by certain Trust Index models. The `link` field is required for link-session models. Device and agent-detection models require exactly one of `link` or `device`. Other model families (including cash-advance) are identified by `user` alone and do not use this object.
       properties:
         link:
           $ref: '#/components/schemas/ProtectLinkModelInputs'
