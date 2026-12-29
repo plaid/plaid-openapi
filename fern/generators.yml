@@ -183,6 +183,10 @@ groups:
           # Match the published Python client: one attempt per request.
           # Transfers and payments may already have succeeded when a request fails.
           default_max_retries: 0
+          # Retry only the transient status codes, matching the Ruby group after
+          # #260. A 500 from a request that already created a transfer or payment
+          # must not be replayed.
+          retryStatusCodes: recommended
           # Match the published Python client, which sets no request timeout.
           # Callers can still pass timeout on the client or per request.
           timeout: infinity
