@@ -49,6 +49,43 @@ class JavaLegacyAssembly(unittest.TestCase):
         self.assertTrue(prepared["components"]["schemas"]["Union"]["x-is-one-of-interface"])
         self.assertEqual(prepared["components"]["schemas"]["Branch"]["x-implements"], ["Union"])
 
+    def test_strips_oauth_scheme_and_requirements(self):
+        api_keys = {"clientId": [], "secret": [], "plaidVersion": []}
+        doc = {
+            "security": [dict(api_keys)],
+            "components": {"securitySchemes": {"clientId": {"type": "apiKey"}, "oauth2": {"type": "oauth2"}}},
+            "paths": {
+                "/both/get": {"post": {"security": [dict(api_keys), {"oauth2": ["item:read"]}]}},
+                "/oauth/only": {"post": {"security": [{"oauth2": ["item:read"]}]}},
+                "/default": {"post": {}},
+            },
+        }
+        prepared, _ = prepare_java_spec(doc)
+        self.assertEqual(prepared["components"]["securitySchemes"], {"clientId": {"type": "apiKey"}})
+        self.assertEqual(prepared["security"], [api_keys])
+        self.assertEqual(prepared["paths"]["/both/get"]["post"]["security"], [api_keys])
+        self.assertNotIn("security", prepared["paths"]["/oauth/only"]["post"])
+        self.assertNotIn("security", prepared["paths"]["/default"]["post"])
+
+    def test_drops_unused_oauth_support_file(self):
+        (self.raw / "auth").mkdir()
+        (self.raw / "auth/OAuthOkHttpClient.java").write_text(
+            "package com.plaid.client.auth;\nimport org.apache.oltu.oauth2.client.HttpClient;\n"
+        )
+        (self.raw / "auth/ApiKeyAuth.java").write_text("package com.plaid.client.auth;\n")
+        assemble(self.generated, self.sdk, "49.1.0")
+        self.assertFalse((self.target / "auth/OAuthOkHttpClient.java").exists())
+        self.assertTrue((self.target / "auth/ApiKeyAuth.java").exists())
+
+    def test_rejects_oltu_references(self):
+        (self.raw / "auth").mkdir()
+        (self.raw / "auth/OAuth.java").write_text(
+            "package com.plaid.client.auth;\nimport org.apache.oltu.oauth2.client.OAuthClient;\n"
+        )
+        with self.assertRaisesRegex(ValueError, "org.apache.oltu"):
+            assemble(self.generated, self.sdk, "49.1.0")
+        self.assertTrue((self.target / "Retired.java").exists())
+
     def test_rejects_symlinks(self):
         (self.raw / "Link.java").symlink_to(self.sdk / "absent")
         with self.assertRaisesRegex(ValueError, "symlink"):
