@@ -58,6 +58,8 @@ class JavaLegacyAssembly(unittest.TestCase):
                 "/both/get": {"post": {"security": [dict(api_keys), {"oauth2": ["item:read"]}]}},
                 "/oauth/only": {"post": {"security": [{"oauth2": ["item:read"]}]}},
                 "/default": {"post": {}},
+                "/no/auth": {"post": {"security": []}},
+                "/optional/auth": {"post": {"security": [{}, {"oauth2": ["item:read"]}]}},
             },
         }
         prepared, _ = prepare_java_spec(doc)
@@ -66,6 +68,8 @@ class JavaLegacyAssembly(unittest.TestCase):
         self.assertEqual(prepared["paths"]["/both/get"]["post"]["security"], [api_keys])
         self.assertNotIn("security", prepared["paths"]["/oauth/only"]["post"])
         self.assertNotIn("security", prepared["paths"]["/default"]["post"])
+        self.assertEqual(prepared["paths"]["/no/auth"]["post"]["security"], [])
+        self.assertEqual(prepared["paths"]["/optional/auth"]["post"]["security"], [{}])
 
     def test_drops_unused_oauth_support_file(self):
         (self.raw / "auth").mkdir()

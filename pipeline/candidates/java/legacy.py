@@ -42,11 +42,13 @@ def strip_oauth(document):
             return
         kept = []
         for requirement in requirements:
-            if isinstance(requirement, dict):
+            if isinstance(requirement, dict) and OAUTH_SCHEME in requirement:
                 requirement = {k: v for k, v in requirement.items() if k != OAUTH_SCHEME}
                 if not requirement:
                     continue
             kept.append(requirement)
+        if kept == requirements:
+            return
         if kept:
             owner["security"] = kept
         else:
