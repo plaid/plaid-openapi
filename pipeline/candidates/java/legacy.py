@@ -11,6 +11,12 @@ ANY_REF = re.compile(r"\bcom[./]plaid[./]client\b(?:[./][A-Za-z_]\w*)?")
 GENERATED_DATE = re.compile(r'(@javax\.annotation\.Generated\(value = "[^"]*"), date = "[^"]*"')
 USER_AGENT = re.compile(r'"Plaid Java v[^"]*"')
 COMPONENT_REF = re.compile(r"^#/components/schemas/([^/]+)$")
+HTTP_METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+# The legacy client authenticates with API keys only. OpenAPI Generator emits
+# OAuthOkHttpClient for every retrofit2 client, so it is dropped with the scheme.
+OAUTH_SCHEME = "oauth2"
+UNUSED_SUPPORT_FILES = {Path("auth/OAuthOkHttpClient.java")}
+OLTU_REF = "org.apache.oltu"
 
 
 def adapt_source(source):
@@ -24,8 +30,43 @@ def adapt_source(source):
     return source
 
 
+def strip_oauth(document):
+    """Remove the OAuth scheme so the legacy client doesn't generate Apache Oltu code."""
+    schemes = document.get("components", {}).get("securitySchemes")
+    if isinstance(schemes, dict):
+        schemes.pop(OAUTH_SCHEME, None)
+
+    def strip_requirements(owner):
+        requirements = owner.get("security")
+        if not isinstance(requirements, list):
+            return
+        kept = []
+        for requirement in requirements:
+            if isinstance(requirement, dict) and OAUTH_SCHEME in requirement:
+                requirement = {k: v for k, v in requirement.items() if k != OAUTH_SCHEME}
+                if not requirement:
+                    continue
+            kept.append(requirement)
+        if kept == requirements:
+            return
+        if kept:
+            owner["security"] = kept
+        else:
+            del owner["security"]
+
+    strip_requirements(document)
+    for path_item in (document.get("paths") or {}).values():
+        if not isinstance(path_item, dict):
+            continue
+        for method in HTTP_METHODS:
+            if isinstance(path_item.get(method), dict):
+                strip_requirements(path_item[method])
+
+
 def prepare_java_spec(document):
-    """Strip unrestricted additionalProperties and derive oneOf interfaces for Java 5.1.1."""
+    """Strip OAuth and unrestricted additionalProperties and derive oneOf interfaces for Java 5.1.1."""
+    strip_oauth(document)
+
     def strip_additional(value):
         if isinstance(value, dict):
             if value.get("additionalProperties") in (True, {}):
@@ -96,7 +137,11 @@ def assemble(generated, sdk, version):
         if path.suffix != ".java":
             raise ValueError(f"Unexpected non-Java file in generated Java library: {path.name}")
         rel = path.relative_to(source)
+        if rel in UNUSED_SUPPORT_FILES:
+            continue
         adapted = adapt_source(path.read_text(encoding="utf-8"))
+        if OLTU_REF in adapted:
+            raise ValueError(f"{rel} refers to {OLTU_REF}, which the legacy client doesn't depend on")
         if rel.as_posix() == "ApiClient.java":
             matches = USER_AGENT.findall(adapted)
             if len(matches) != 1:
